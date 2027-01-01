@@ -1,6 +1,10 @@
 # Ghidra (understanding only, nothing executed)
 
-Built games (01/01/27): `python3 tools/ghidra/xd_ghidra.py import|decompile <TitleID|word>` → `work/ghidra/jeux/xdjeux.gpr`, program `<TitleID>.img`. Starts = `.pdata`, names = imports + `d3d_match` roles (`analysis.json` ≥ 0.85, else comment; `references.toml`) + `symbols/jeux/<TitleID>.tsv`. Image = the build's decoded one. Measured: 6/6 games (`entries`), 25-40 roles named; Trials Evolution import 2 min, 36 115 fn. ✗ needs a built game.
+Built games (01/01/27): `python3 tools/ghidra/xd_ghidra.py import|decompile|edram <TitleID|word>` → `work/ghidra/jeux/xdjeux.gpr`, program `<TitleID>.img`. Starts = generated code (`*_init.cpp`, leaf functions included) + `.pdata`, names = imports + `d3d_match` roles (`analysis.json` ≥ 0.85, else comment; `references.toml`) + `symbols/jeux/<TitleID>.tsv`. Image = the build's decoded one. Measured 02/01/27: Trials Evolution 43 055 fn (`.pdata` alone 36 115), import 2 min; Crackdown 41 517 fn. ✗ needs a built game. Game imported before 02/01: `import` again.
+
+Device (`xd_device.py`, 02/01): `D3DDevice` struct from the game's `layout` (register groups named by `register_table.inc`, constant blocks, `d3d_match` fields, `render_target_surface[4]` + `depth_stencil_surface` = word `SetDepthStencilSurface` stores r4 in) → `dev->RB_COPY_DEST_BASE` instead of `param_1 + 0x…`; prototypes of D3D roles (argument registers = `front.cpp` hooks); other device functions: r3 typed only.
+
+`edram <game>` (`--sans-c`: index only): functions storing EDRAM registers (`RB_SURFACE_INFO`, `RB_*_INFO`, `RB_MODECONTROL`, `RB_COPY_*`, clears, AA) through r3, with direct callers, + their C → `work/ghidra/jeux/edram/<TitleID>/index.md`. Straight-line scan, kept within ±64 KB of recognized D3D roles (outside = other object, listed apart). Measured: Trials Evolution 12, e.g. `sub_825908E8` (surface → `RB_SURFACE_INFO`/`PA_SC_AA_CONFIG`), `sub_82590978` = set render target (stores surface at `0x3210 + 4i`).
 
 Requires: Ghidra 12.2 (`/opt/ghidra`|`GHIDRA_INSTALL_DIR`), Java 21, `tools/xexinfo/build/xexinfo`, 13604 `generated/`, `xam.xex`+`dash.xex` from data (`--data`, default `~/.local/share/xenondash/2.0.13604.0`).
 
@@ -15,7 +19,7 @@ python3 tools/re/function_inventory.py xam --find XamFiber
 - XUI (base `90100000`, 1 program each; XEX `<données>/flash/`): `lr=0x901…` → `grep -l "lr = 0x<lr>;" dashboards/2.0.13604.0/generated/dash/*/dash_recomp.*.cpp`. `XUIS` strings (1/language, UTF-8 NUL after 12 B header, English 1st); `XuiLookupStringTableByIndex` index = dialog text.
 - Names (increasing priority): Runtime (`codegen.partition.json`); `__savegprlr_/__restfpr_`; imports (16 B thunks `nop nop nop blr`, via xexinfo); 1345 XAM exports (security header table × `export_table.inc`; e.g. 772 `XamShowGuideUI`=`81898630`); `symbols/2.0.13604.0/<m>.tsv`.
 - `symbols/`: our names only (✗ MS symbols), established; hypothesis → comment; empty name = comment only. Record every established name there.
-- `XdApplySymbols.java` (✗ auto-analysis): inline register helpers (else arg r3 lost); ordinary thunks (else `XGetAVPack`→`HalGetCurrentAVPack`) 232 XAM/257 dash; `b f` = CALL_RETURN 8470/18127.
+- `XdApplySymbols.java` (✗ auto-analysis): Xenon vector ops Ghidra lacks (VMX128 op 5/6 + part of op 4, `lvlx/lvrx/stvlx/stvrx`) → `nop` in the program + comment `VMX <word>`, decompiled `.c` header counts them (7351 XAM, 21 592 Trials Evolution; left: zero words = data); inline register helpers (else arg r3 lost); ordinary thunks (else `XGetAVPack`→`HalGetCurrentAVPack`) 232 XAM/257 dash; `b f` = CALL_RETURN (8574 XAM).
 - Landmarks: `819BE610` `XamFiberQueue_Pump` (looped before fiber fix); `XamFiber_SwitchTo` (`819BF160`) via `MmDoubleMapMemory/MmUnmapMemory` (stubs); `Dash_BuildVideoModeList` tables `9201D2D4/9201D330`.
-- Limits: `PowerPC:BE:64:A2ALT-32addr`: Altivec ✓, VMX128 ✗ (`halt_baddata`) (XEXLoaderWV has it); ✗ strings/xrefs/types; thunks without prototype; `lis` sign-extended.
+- Limits: `PowerPC:BE:64:A2ALT-32addr`: Altivec ✓, VMX128 = `nop` (vector maths absent from C: `tools/xd desasm`; XEXLoaderWV decodes it); ✗ strings/xrefs; types = games' device only; thunks without prototype; `lis` sign-extended.
 - dashnui: 5600 fn (`.pdata`), 36 register helpers, 264 thunks, 52 exports; imports named `dash_ord<N>`; import ~20 s; `.text` 0x1DC81C.

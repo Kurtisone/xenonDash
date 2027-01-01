@@ -3,7 +3,7 @@
 
 Les modules sont chargés tels qu'en mémoire (image produite par tools/xexinfo, la même que celle que Runtime recompile)
 à leur adresse de base, en PowerPC:BE:64:A2ALT-32addr (Altivec, adresses 32 bits ; les instructions VMX128 du Xenon ne
-sont pas décodées : une fonction qui en contient s'arrête à la première). L'auto-analyse de Ghidra n'est pas lancée
+sont pas décodées : voir plus bas). L'auto-analyse de Ghidra n'est pas lancée
 (lente, et Runtime connaît déjà les fonctions) ; les entrées appliquées viennent, par priorité croissante, de :
   1. Runtime : débuts de fonctions (generated/<module>/codegen.partition.json), nommés sub_XXXXXXXX ;
   2. aides de sauvegarde/restauration des registres (__savegprlr_NN, __restfpr_NN...), lues dans le code généré et
@@ -13,14 +13,20 @@ sont pas décodées : une fonction qui en contient s'arrête à la première). L
   5. le fichier de symboles versionné symbols/<version>/<module>.tsv (noms et commentaires de notre analyse).
 
 Un jeu (TitleID, mot du nom ou initiales, comme pour `tools/xd desasm`) va dans un projet à part (work/ghidra/jeux/xdjeux.gpr,
-programme <TitleID>.img) : débuts de fonctions de .pdata, aides de registres, imports, rôles D3D/CRT reconnus par d3d_match
-(analysis.json de la construction ; sous le seuil de confiance : commentaire seul) et symbols/jeux/<TitleID>.tsv.
+programme <TitleID>.img) : débuts de fonctions du code généré (feuilles comprises) et de .pdata, aides de registres, imports,
+rôles D3D/CRT reconnus par d3d_match (analysis.json de la construction ; sous le seuil de confiance : commentaire seul) et
+symbols/jeux/<TitleID>.tsv. La structure D3DDevice (registres Xenos nommés, disposition du jeu) et les prototypes des rôles D3D
+sont posés : `dev->RB_SURFACE_INFO` au lieu de `param_1 + 0x2880` (tools/ghidra/xd_device.py).
+
+Les instructions vectorielles du Xenon que Ghidra ne connaît pas (VMX128, lvlx…) sont remplacées par des nop dans le
+programme (rien n'est exécuté) : la fonction se décompile jusqu'au bout, le calcul vectoriel manque, et le .c le dit en tête.
 
 Sous-commandes :
   entries   <module>                    écrit <travail>/<module>.entries.tsv (sans Ghidra)
   import    <module>                    (re)crée le programme <module>.img du projet et applique les entrées
   apply     <module>                    réapplique les entrées (après modification du fichier de symboles)
   decompile <module> <cible>... [-o D]  C décompilé, un fichier par fonction (cible : 0x819BE610, sub_819BE610 ou un nom)
+  edram     <jeu> [--sans-c] [-o D]     fonctions qui écrivent les registres EDRAM (index.md, appelants) et leur C
 Modules : xam, dash, avatar, biometric, les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator) et NUI (dashnui,
 nuihub, nuifirstuse), ou un jeu. Les XEX sont lus dans --data (avant la sous-commande ; dossier de données de l'AppImage, par défaut
 ~/.local/share/xenondash/2.0.13604.0). Dossier de travail : XD_GHIDRA_WORK, sinon work/ghidra/2.0.13604.0 ; le
@@ -35,6 +41,9 @@ import shutil
 import struct
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import xd_device  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -119,6 +128,50 @@ def role_entries(cache, known, minimum):
         name, before = out.get(addr, ("", ""))
         out[addr] = (role if sure else name, f"{before} ; {note}" if before else note)
     return out
+
+
+def generated_starts(gen):
+    """Débuts de fonctions du code généré d'un jeu (table de xdgame_init.cpp) : fonctions feuilles comprises, que .pdata
+    n'a pas."""
+    if callable(gen):
+        gen = gen()
+    out = set()
+    for fn in sorted(os.listdir(gen)) if gen else ():
+        if fn.endswith("_init.cpp"):
+            with open(os.path.join(gen, fn), encoding="utf-8", errors="replace") as f:
+                out.update(int(a, 16) for a in re.findall(r"\{ 0x([0-9A-Fa-f]{8}), \w+ \}", f.read()))
+    return sorted(out)
+
+
+def game_analysis(cache):
+    try:
+        with open(os.path.join(cache, "analysis.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def device_rows(analysis, scanned, roles, base_arg):
+    """Lignes d'entrées du périphérique : champs de D3DDevice, prototypes des rôles, fonctions dont r3 est le périphérique.
+    `roles` = {nom de rôle: adresse} établis ; `scanned` = xd_device.scan."""
+    layout, offsets = analysis.get("layout"), analysis.get("offsets", {})
+    if not layout:
+        return []
+    depth = roles.get("SetDepthStencilSurface")
+    stored = sorted(scanned.get(depth, {}).get("r4", ()))
+    rows = [f"field\t{off:X}\t{name}\t{t}:{n}\t{comment}"
+            for off, name, t, n, comment in xd_device.device_fields(layout, offsets, stored[0] if len(stored) == 1 else None)]
+    typed = set()
+    for role, addr in sorted(roles.items()):
+        proto = xd_device.prototype(role, base_arg)
+        if proto:
+            ret, params = proto
+            rows.append(f"proto\t{addr:08X}\t{ret}\t{','.join(':'.join(p) for p in params)}\t")
+            typed.add(addr)
+    devices = {roles[r] for r in xd_device.DEVICE_ONLY_ROLES if r in roles}
+    devices |= set(xd_device.split_by_d3d(xd_device.edram_users(scanned), roles)[0])
+    rows += [f"dev\t{a:08X}\t-\t\t" for a in sorted(devices - typed)]
+    return rows
 
 
 def load_symbols(path):
@@ -340,7 +393,10 @@ def build_entries(module, data):
                 cur.update(kind=kind, size=size)
 
     if pd:
-        for a in pdata_starts(img, info):
+        starts = set(pdata_starts(img, info))
+        if GAME:
+            starts.update(a for a in generated_starts(GAME.gen) if any(lo <= a < hi for lo, hi in code))
+        for a in sorted(starts):
             put(a, "fn", "sub_%08X" % a)
     else:
         with open(part) as f:
@@ -398,17 +454,30 @@ def build_entries(module, data):
             addrs.sort(key=lambda a: -E[a]["prio"])
             for a in addrs[1:]:
                 E[a]["name"] = f"{name}_{a:08X}"
+    extra, game = [], None
+    if GAME:
+        analysis = game_analysis(GAME.cache)
+        with open(img, "rb") as f:
+            words_at = xd_device.image_words(f.read(), base)
+        starts = sorted(a for a, e in E.items() if e["kind"] in ("fn", "inl", "imp"))
+        helpers_at = {a for a, e in E.items() if e["kind"] == "inl"}
+        scanned = xd_device.scan(words_at, starts, lambda a: next(hi for lo, hi in code if lo <= a < hi), helpers_at,
+                                 analysis.get("layout", {}))
+        roles = {e["name"]: a for a, e in E.items() if e["name"] in xd_device.PROTOTYPES or e["name"] in xd_device.DEVICE_ONLY_ROLES}
+        extra = device_rows(analysis, scanned, roles, analysis.get("draw_indexed_base_arg", True))
+        game = {"scanned": scanned, "roles": roles, "names": {a: e["name"] for a, e in E.items() if not e["name"].startswith("sub_")}}
     out = os.path.join(work_dir(), module + ".entries.tsv")
     with open(out, "w", encoding="utf-8") as f:
         f.write(f"# entrées Ghidra de {module} ({GAME.nom if GAME else VERSION}), produites par tools/ghidra/xd_ghidra.py : genre, adresse, nom, taille, commentaire\n")
         for a in sorted(E):
             e = E[a]
             f.write(f"{e['kind']}\t{a:08X}\t{e['name']}\t{e['size'] or ''}\t{e['comment']}\n")
+        f.writelines(row + "\n" for row in extra)
     kinds = {k: sum(1 for e in E.values() if e["kind"] == k) for k in ("fn", "inl", "imp", "lbl")}
     print(f"{module} : base 0x{base:08X}, {kinds['fn']} fonctions, {kinds['inl']} aides inline, {kinds['imp']} thunks d'import, "
           f"{kinds['lbl']} étiquettes, "
           f"{nexp} {'rôles nommés' if GAME else 'exports'}, {len(syms)} symboles versionnés -> {out}")
-    return img, info, out
+    return img, info, out, game
 
 
 def headless(args, log_name):
@@ -429,6 +498,23 @@ def headless(args, log_name):
         sys.exit(f"analyzeHeadless : code {r.returncode} (journal {log})")
 
 
+def edram(a):
+    """Index des fonctions qui écrivent les registres EDRAM d'un jeu, puis leur C (le programme doit être importé)."""
+    if not GAME:
+        sys.exit("edram : un jeu construit est attendu")
+    _, _, _, game = build_entries(a.module, a.data)
+    users, outside = xd_device.split_by_d3d(xd_device.edram_users(game["scanned"]), game["roles"])
+    out = os.path.abspath(a.out or os.path.join(work_dir(), "edram", a.module))
+    os.makedirs(out, exist_ok=True)
+    index = os.path.join(out, "index.md")
+    with open(index, "w", encoding="utf-8") as f:
+        f.write(xd_device.edram_report(GAME.nom, game["scanned"], game["names"], users, outside))
+    print(f"{len(users)} fonctions écrivent des registres EDRAM -> {index}")
+    if users and not a.sans_c:
+        headless(["-process", a.module + ".img", "-noanalysis", "-readOnly", "-postScript", "XdDecompile.java", out]
+                 + [f"{x:08X}" for x in sorted(users)], f"edram_{a.module}.log")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default=os.path.expanduser(f"~/.local/share/xenondash/{VERSION}"))
@@ -439,6 +525,10 @@ def main():
     p = sp.add_parser("decompile")
     p.add_argument("module", help="module du Dashboard, ou jeu")
     p.add_argument("targets", nargs="+")
+    p.add_argument("-o", "--out", default=None)
+    p = sp.add_parser("edram")
+    p.add_argument("module", help="jeu")
+    p.add_argument("--sans-c", action="store_true", help="index seul, sans Ghidra")
     p.add_argument("-o", "--out", default=None)
     a = ap.parse_args()
     if a.module not in MODULES:
@@ -451,7 +541,10 @@ def main():
         headless(["-process", a.module + ".img", "-noanalysis", "-readOnly", "-postScript", "XdDecompile.java", out]
                  + a.targets, f"decompile_{a.module}.log")
         return
-    img, info, ent = build_entries(a.module, a.data)
+    if a.cmd == "edram":
+        edram(a)
+        return
+    img, info, ent, _ = build_entries(a.module, a.data)
     if a.cmd == "import":
         headless(["-import", img, "-overwrite", "-loader", "BinaryLoader", "-loader-baseAddr", f"0x{info['base']:08X}",
                   "-loader-blockName", a.module, "-processor", LANG, "-cspec", "default", "-noanalysis",

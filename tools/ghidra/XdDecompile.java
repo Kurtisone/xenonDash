@@ -14,7 +14,9 @@ import ghidra.app.decompiler.DecompileOptions;
 import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.AddressSpace;
+import ghidra.program.model.listing.CommentType;
 import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.Instruction;
 
 public class XdDecompile extends GhidraScript {
 
@@ -61,8 +63,17 @@ public class XdDecompile extends GhidraScript {
 					continue;
 				}
 				Path p = out.resolve(f.getName() + ".c");
+				int vmx = 0;
+				for (Instruction ins : currentProgram.getListing().getInstructions(f.getBody(), true)) {
+					String c = ins.getComment(CommentType.PRE);
+					if (c != null && c.startsWith("VMX ")) {
+						vmx++;
+					}
+				}
+				String warning = vmx == 0 ? "" : "// ATTENTION : " + vmx +
+					" instructions vectorielles absentes de ce C (VMX128, lvlx ; `tools/xd desasm`)\n";
 				Files.writeString(p, "// " + f.getName() + " @ " + f.getEntryPoint() + " (" +
-					f.getBody().getNumAddresses() + " octets)\n" + r.getDecompiledFunction().getC(),
+					f.getBody().getNumAddresses() + " octets)\n" + warning + r.getDecompiledFunction().getC(),
 					StandardCharsets.UTF_8);
 				println("écrit " + p);
 			}

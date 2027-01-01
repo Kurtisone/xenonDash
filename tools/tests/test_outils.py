@@ -214,7 +214,64 @@ class Processus(unittest.TestCase):
         self.assertIn("ngpu_core/ modifié", xd.rappel_banc(["README.md", "ngpu_core/src/renderer.cpp"]))
 
 
+def xd_device():
+    return charge("xd_device", os.path.join(TOOLS, "ghidra", "xd_device.py"))
+
+
+class Peripherique(unittest.TestCase):
+    """xd_ghidra sur un jeu : structure D3DDevice, prototypes et fonctions EDRAM."""
+
+    LAYOUT = {"register_groups": [10368, 10444, 10528, 10548, 10596, 10680, 10832], "fetch_constants": 1152,
+              "vertex_constants": 1920, "index_buffer": 12812}
+
+    def test_champs_nommes_sans_recouvrement(self):
+        d = xd_device()
+        fields = d.device_fields(self.LAYOUT, {"tile_predicate": 13084, "reg_copy_dest_base": 10780}, depth_surface=0x3220)
+        at = {name: off for off, name, *_ in fields}
+        self.assertEqual((at["RB_SURFACE_INFO"], at["RB_DEPTH_INFO"], at["tile_predicate"]), (10368, 10376, 13084))
+        self.assertEqual((at["render_target_surface"], at["depth_stencil_surface"]), (0x3210, 0x3220))
+        self.assertEqual(at["RB_COPY_DEST_BASE"], 10780)    # la table de registres retrouve le décalage mesuré par d3d_match
+        ends = [off + d.SIZES[t] * n for off, _, t, n, _ in fields]
+        self.assertTrue(all(end <= f[0] for end, f in zip(ends, fields[1:])))
+
+    def test_prototype_sans_sommet_de_base(self):
+        d = xd_device()
+        self.assertEqual([p[2] for p in d.prototype("DrawIndexedVertices", False)[1]], ["r3", "r4", "r5", "r6"])
+        self.assertEqual(len(d.prototype("DrawIndexedVertices")[1]), 5)
+
+    def test_acces_par_r3(self):
+        d = xd_device()
+        words = [0x7C7F1B78,     # mr r31, r3
+                 0x90832888,     # stw r4, 0x2888(r3)
+                 0x397F2880,     # addi r11, r31, 0x2880
+                 0x48000005,     # bl : r3 et r11 perdus, r31 gardé
+                 0x90A30010,     # stw r5, 0x10(r3)  -> plus le périphérique
+                 0x90AB0000,     # stw r5, 0(r11)    -> perdu
+                 0x80DF2880]     # lwz r6, 0x2880(r31)
+        self.assertEqual(d.accesses(words, 0x82000000), [(True, 0x2888, 4, True), (False, 0x2880, 4, False)])
+
+    def test_fonctions_edram_et_bloc_d3d(self):
+        d = xd_device()
+        code = {0x82000000: [0x90832888, 0x4E800020], 0x82000100: [0x4BFFFF01, 0x4E800020],    # bl 0x82000000
+                0x82100000: [0x90832888, 0x4E800020]}
+        scanned = d.scan(lambda a, b: code[a], sorted(code), lambda a: a + 8, set(), self.LAYOUT)
+        users = d.edram_users(scanned)
+        self.assertEqual(sorted(users), [0x82000000, 0x82100000])
+        inside, outside = d.split_by_d3d(users, {"Swap": 0x82000100})
+        self.assertEqual((list(inside), list(outside)), ([0x82000000], [0x82100000]))
+        report = d.edram_report("jeu", scanned, {}, inside, outside)
+        self.assertIn("| sub_82000000 | `82000000` | RB_DEPTH_INFO | - | sub_82000100 |", report)
+        self.assertIn("`82100000`", report)
+
+
 class Ghidra(unittest.TestCase):
+    def test_debuts_du_code_genere(self):
+        g = charge("xd_ghidra", os.path.join(TOOLS, "ghidra", "xd_ghidra.py"))
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "xdgame_init.cpp"), "w") as f:
+                f.write("PPCFuncMapping m[] = {\n\t{ 0x82000010, sub_82000010 },\n\t{ 0x82000000, xstart },\n};\n")
+            self.assertEqual(g.generated_starts(d), [0x82000000, 0x82000010])
+            self.assertEqual(g.generated_starts(lambda: d), [0x82000000, 0x82000010])
     def test_dossiers_du_code_genere(self):
         g = charge("xd_ghidra", os.path.join(TOOLS, "ghidra", "xd_ghidra.py"))
         self.assertTrue(os.path.isfile(os.path.join(g.DASH, "dash_manifest.toml")))
