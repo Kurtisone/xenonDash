@@ -474,6 +474,29 @@ bool CopyVsPhysical(const uint8_t* base, uint32_t vs_obj, std::vector<uint8_t>& 
   return true;
 }
 
+// Curseur main du Guide Kinect : XAM le retire quand la main active n'est plus suivie ou sort de sa zone (sub_819E2900 : x hors
+// [-50, 902] ou y > 530). Chaque changement de main active est journalisé avec la position et le suivi de la main concernée
+// (« curseur qui clignote » rapporté sur Deck : la cause ne se voit que là). Gestionnaire [81C2BED8] : main active +216 ; par main
+// (pas de 88) x +36, y +52, suivie +108.
+void LogHandCursor() {
+  auto* kernel = runtime::system::kernel_state();
+  if (!kernel) return;
+  const uint8_t* mb = kernel->memory()->virtual_membase();
+  const uint32_t manager = Be32(mb + 0x81C2BED8u);
+  if (!manager) return;
+  static uint32_t active = 0xFFFFFFFF;
+  static int lines = 0;
+  const uint32_t now = Be32(mb + manager + 216);
+  if (now == active || lines >= 200) return;
+  const uint32_t hand = now < 2 ? now : active;
+  active = now;
+  if (hand >= 2) return;
+  ++lines;
+  const uint8_t* h = mb + manager + 88 * hand;
+  RTLOG_INFO("[hud] curseur main {} : {} (x {:.0f}, y {:.0f}, suivie {}, image {})", hand, now < 2 ? "affiché" : "retiré",
+             BeF32(h + 36), BeF32(h + 52), Be32(h + 108), g.frames);
+}
+
 // ---- fin d'image : le noyau soumet, l'image resolue est relue et publiee ----
 void PublishOverlay() {
   // Vecteur reutilise d'une image a l'autre (echange avec g_overlay.rgba plus bas) : pas de reallocation de w*h*4 octets par image.
@@ -555,6 +578,7 @@ void PublishOverlay() {
       }
     }
   }
+  if (visible) LogHandCursor();
   bool changed;
   {
     std::lock_guard<std::mutex> lock(g_overlay.mutex);

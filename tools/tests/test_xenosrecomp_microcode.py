@@ -60,7 +60,7 @@ int main(int argc, char** argv)
 }
 """
 ADD, MAX, SETP_EQ_PUSH, KILL_GT, MAXA = 0, 2, 20, 25, 29
-RCP, RETAIN_PREV = 19, 50
+RCP, SETP_INV, RETAIN_PREV = 19, 31, 50
 
 
 def cf(op, adresse, nombre, booleen=0, condition=0):
@@ -444,6 +444,13 @@ int main()
         """setp_eq_push : prédicat sur w, compteur sur x."""
         c = self.corps(conteneur([cf(EXEC_END, 1, 1)], [alu(SETP_EQ_PUSH, masque=1, src=(1, 2, 0))]))
         self.assertOrdre(c, "p0 = r1.w == 0.0 && r2.w == 0.0;", "r0.x = (r1.x == 0.0 && r2.x == 0.0) ? 0.0 : r1.x + 1.0;")
+
+    def test_setp_inv(self):
+        """setp_inv sous un prédicat déjà vrai : ps = 0 dans tous les modes (sinon l'anneau du curseur main du Guide restait plein)."""
+        p = conteneur([cf(EXEC_END, 1, 1)], [alu(scalaire=SETP_INV, masque_s=1)])
+        for env in ({}, {"XENOS_RECOMP_NGPU": "1"}):
+            with self.subTest(env=env):
+                self.assertIn("ps = p0 ? 0.0 : (", self.corps(p, env=env))
 
     def test_constante_relative(self):
         """Seule la source marquée relative est indexée par a0 : c10 reste c10, le tableau nommé est indexé."""
