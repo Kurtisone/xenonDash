@@ -260,6 +260,7 @@ void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, ui
     std::lock_guard<std::mutex> segments_lock(g_segments_mutex);
     for (const nui::Segment& s : segments) g_segments.insert(s.address & 0x1FFFFFFF);
   }
+  nui::RunClock clock(&g_core->renderer());
   g_core->renderer().BeginFrame();
   // Diagnostic : trace complete (dessins, copies, stderr) de l'execution numero DASH_NGPU_NUICMDAT de chaque tampon (NUICMDLOG=2 : contenu).
   static const long trace_at = [] { const char* e = std::getenv("DASH_NGPU_NUICMDAT"); return e ? std::atol(e) : -1; }();
@@ -268,8 +269,8 @@ void XdFrontRunCommandBuffer(uint8_t* base, uint32_t device, uint32_t cmdbuf, ui
   if (trace) std::fprintf(stderr, "[nui-tampon] %08X selecteur %08X execution %ld\n", cmdbuf, select_hi, trace_at);
   const nui::RunStats stats = nui::ExecuteCommandBuffer(host, base, cmdbuf, select_hi, state, trace);
   g_core->renderer().EndFrame(0);   // une image par tampon : rend les tampons d'envoi et les textures retirees
+  clock.Stop(&g_core->renderer());
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-  nui::NoteRun(ms);
   LogRun(cmdbuf, select_hi, stats, ms);
 }
 

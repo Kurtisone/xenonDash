@@ -7,6 +7,8 @@
 #include "index_rewrite.h"
 
 #include <emmintrin.h>
+#include <sched.h>
+#include <time.h>
 
 #include <algorithm>
 #include <array>
@@ -16,6 +18,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <set>
 #include <span>
@@ -707,17 +711,29 @@ void Pm4Reg(Pm4Exec& x, uint32_t reg, const uint8_t* word) {
   uint32_t size = x.coher_size;
   if (auto it = x.stream_end.find(base); it != x.stream_end.end()) size = std::max(size, it->second - base);
   size = std::min(size, 16u << 20);
+  // Quelques Mio par tampon : les pages sont relevées ici puis recopiées sur les fils (0,5 ms par tampon sur un seul).
+  struct Page {
+    const uint8_t* src;
+    uint8_t* dst;
+    uint32_t address, size;
+  };
+  static thread_local std::vector<Page> pages;
+  pages.clear();
   for (uint32_t off = 0; off < size; off += 4096) {
     const uint32_t n = std::min(4096u, size - off);
     const uint8_t* src = renderer.ExportedBytes(base + off, n);
     uint8_t* dst = t_host->Translate(base + off);
-    if (src && dst) {
-      std::memcpy(dst, src, n);
-      x.export_bytes += n;
-      g_costs.copy_bytes += n;
-      t_host->Written(base + off, n);
-      renderer.GuestMemoryWritten();
-    }
+    if (src && dst) pages.push_back({src, dst, base + off, n});
+  }
+  const Page* list = pages.data();  // thread_local : les fils lisent celle de l'appelant par ce pointeur
+  ngpu_core::ParallelRows(uint32_t(pages.size()), 16, [list](uint32_t first, uint32_t last) {
+    for (uint32_t i = first; i < last; ++i) std::memcpy(list[i].dst, list[i].src, list[i].size);
+  });
+  for (const Page& page : pages) {
+    x.export_bytes += page.size;
+    g_costs.copy_bytes += page.size;
+    t_host->Written(page.address, page.size);
+    renderer.GuestMemoryWritten();
   }
   g_costs.copy_ms += dms(std::chrono::steady_clock::now() - c0).count();
   if (x.trace_copies) {
@@ -1106,25 +1122,80 @@ std::chrono::steady_clock::time_point LastRunEnd() {
   return std::chrono::steady_clock::time_point(std::chrono::nanoseconds(g_last_run_end.load(std::memory_order_relaxed)));
 }
 
-void NoteRun(double ms) {
-  const int64_t end = SteadyNs(std::chrono::steady_clock::now()), start = end - int64_t(ms * 1e6);
+namespace {
+// Fréquence en MHz lue dans un fichier sysfs (0 : illisible) ; `per_mhz` : unités du fichier par MHz.
+double ReadMhz(const std::string& path, double per_mhz) {
+  std::ifstream f(path);
+  double v = 0;
+  return f >> v ? v / per_mhz : 0.0;
+}
+// Horloge du GPU (amdgpu : hwmon freq1_input, en Hz) ; vide si le pilote ne la donne pas.
+std::string FindGpuClock() {
+  std::error_code ec;
+  for (int card = 0; card < 8; ++card) {
+    const std::string hwmon = "/sys/class/drm/card" + std::to_string(card) + "/device/hwmon";
+    for (const auto& entry : std::filesystem::directory_iterator(hwmon, ec))
+      if (std::filesystem::exists(entry.path() / "freq1_input", ec)) return (entry.path() / "freq1_input").string();
+  }
+  return {};
+}
+double ThreadCpuMs() {
+  timespec t{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  return t.tv_sec * 1e3 + t.tv_nsec * 1e-6;
+}
+
+struct RunSample {
+  double ms, cpu_ms, wait_ms;
+  uint64_t waits;
+};
+void NoteRun(const RunSample& run) {
+  const auto now = std::chrono::steady_clock::now();
+  const int64_t end = SteadyNs(now), start = end - int64_t(run.ms * 1e6);
   if (start - g_last_run_end.load(std::memory_order_relaxed) > 3'000'000) g_last_burst_start.store(start, std::memory_order_relaxed);
   g_last_run_end.store(end, std::memory_order_relaxed);
   static std::mutex mu;
-  static auto since = std::chrono::steady_clock::now();
-  static double sum = 0, worst = 0;
-  static uint32_t n = 0;
+  static auto since = now, clocks_read = now - std::chrono::seconds(1);
+  static double sum = 0, worst = 0, cpu_sum = 0, wait_sum = 0, gpu_mhz = 0, cpu_mhz = 0;
+  static uint64_t waits = 0;
+  static uint32_t n = 0, gpu_samples = 0, cpu_samples = 0;
   std::lock_guard<std::mutex> lock(mu);
-  sum += ms;
-  worst = std::max(worst, ms);
+  sum += run.ms;
+  worst = std::max(worst, run.ms);
+  cpu_sum += run.cpu_ms;
+  wait_sum += run.wait_ms;
+  waits += run.waits;
   ++n;
-  const auto now = std::chrono::steady_clock::now();
+  // En fin de tampon, au plus 10 fois par seconde (sur certains APU la lecture interroge le microcontrôleur d'alimentation).
+  if (now - clocks_read >= std::chrono::milliseconds(100)) {
+    clocks_read = now;
+    static const std::string gpu_clock = FindGpuClock();
+    if (const double v = gpu_clock.empty() ? 0.0 : ReadMhz(gpu_clock, 1e6); v > 0) gpu_mhz += v, ++gpu_samples;
+    const std::string cpu_clock = "/sys/devices/system/cpu/cpu" + std::to_string(sched_getcpu()) + "/cpufreq/scaling_cur_freq";
+    if (const double v = ReadMhz(cpu_clock, 1e3); v > 0) cpu_mhz += v, ++cpu_samples;
+  }
   const double secs = std::chrono::duration<double>(now - since).count();
   if (secs < 30) return;
-  std::fprintf(stderr, "[nui] calcul des tampons : %.1f/s, %.1f ms en moyenne (max %.1f), occupation %.0f %%\n", n / secs, sum / n, worst, sum / (secs * 10));
+  std::fprintf(stderr,
+               "[nui] calcul des tampons : %.1f/s, %.1f ms en moyenne (max %.1f), occupation %.0f %% ; par tampon : attente GPU %.1f ms "
+               "(%.1f attentes), processeur du fil %.1f ms ; fréquences moyennes : GPU %.0f MHz, CPU %.0f MHz\n",
+               n / secs, sum / n, worst, sum / (secs * 10), wait_sum / n, double(waits) / n, cpu_sum / n,
+               gpu_samples ? gpu_mhz / gpu_samples : 0.0, cpu_samples ? cpu_mhz / cpu_samples : 0.0);
   since = now;
-  sum = worst = 0;
-  n = 0;
+  sum = worst = cpu_sum = wait_sum = gpu_mhz = cpu_mhz = 0;
+  waits = 0;
+  n = gpu_samples = cpu_samples = 0;
+}
+}  // namespace
+
+RunClock::RunClock(const Renderer* renderer)
+    : start_(std::chrono::steady_clock::now()), cpu_ms_(ThreadCpuMs()), wait_ms_(renderer ? renderer->submit_wait_ms() : 0),
+      waits_(renderer ? renderer->submit_waits() : 0) {}
+
+double RunClock::Stop(const Renderer* renderer) {
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count();
+  NoteRun({ms, ThreadCpuMs() - cpu_ms_, renderer ? renderer->submit_wait_ms() - wait_ms_ : 0, renderer ? renderer->submit_waits() - waits_ : 0});
+  return ms;
 }
 
 bool WriteBack(Host& host, const CopyInfo& info, int n, bool trace) {

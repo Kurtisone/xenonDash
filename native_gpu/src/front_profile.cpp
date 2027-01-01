@@ -1449,8 +1449,10 @@ NGPU_HOOK(NGP_RunCommandBufferAsync) {
     static uint64_t up0 = 0, upb0 = 0;
     static uint64_t alias0 = 0;
     const auto t0 = std::chrono::steady_clock::now();
+    const auto renderer = [] { return g.core ? &g.core->renderer() : nullptr; };
+    nui::RunClock clock(renderer());
     ExecuteNuiCommandBuffer(base, cmdbuf, select_hi);
-    nui::NoteRun(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    clock.Stop(renderer());
     static const bool diag = NGPU_ENV("DASH_NGPU_DIAG") != nullptr;
     if (diag) {  // cadence NUI (kinect_skeleton.md CAUSE 11) : tampons de dashnui executes, temps moyen/max, toutes les 10 s
       static auto since = t0;

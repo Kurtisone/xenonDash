@@ -93,9 +93,21 @@ struct Costs {
 };
 Costs& costs();
 
-// Une exécution d'un tampon NUI (dashnui ou jeu), `ms` au total. Une ligne toutes les 30 s, toujours active : sans elle un journal
-// du Deck ne dit pas si la cadence des squelettes est limitée par le calcul.
-void NoteRun(double ms);
+// Chronomètre d'une exécution d'un tampon NUI (dashnui ou jeu), à créer juste avant. Une ligne toutes les 30 s, toujours active :
+// sans elle un journal du Deck ne dit pas si la cadence des squelettes est limitée par le calcul, ni par quoi (attente du GPU,
+// processeur du fil, fréquences).
+class RunClock {
+ public:
+  // `renderer` nul : moteur pas encore créé (le Dashboard le crée au premier tampon).
+  explicit RunClock(const Renderer* renderer);
+  // Fin de l'exécution : la compte dans la ligne et rend sa durée en ms.
+  double Stop(const Renderer* renderer);
+
+ private:
+  std::chrono::steady_clock::time_point start_;
+  double cpu_ms_, wait_ms_;
+  uint64_t waits_;
+};
 // Debut de la derniere salve de tampons (ceux d'une trame de squelettes, sans 3 ms de pause entre eux) et fin du dernier (epoque : aucun).
 std::chrono::steady_clock::time_point LastBurstStart();
 std::chrono::steady_clock::time_point LastRunEnd();
