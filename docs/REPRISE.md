@@ -12,7 +12,8 @@ Open items only: done → delete (git keeps it).
 
 Read the Deck log before any hypothesis. Skeleton → `kinect_skeleton.md` « Black view », `kinect.md` « Variables ». ⚠ Menu = light NUI `40000332`; full tracking = FIRSTUSE `4000011B`. Other work → `PLAN.md`.
 
-1. Skeleton cadence with no game build running (user 01/01: slow during a build = acceptable). `[nui] calcul des tampons` target ≤ 11 ms. Deck 26-27/12: nobody in front 8-9 ms → 24-28 skeletons/s; player tracked 100 % 15-23 ms → 12-16/s. PC (RADV, player of `rec6`) 6.5 ms → 30/s: not reproduced, cause on Deck unmeasured. Next Deck log: ≥ 2 min in front of the sensor, no build → GPU wait / thread CPU / clocks of that line (`kinect_skeleton.md` « NUI cadence »).
+1. Skeleton cadence with no game build running (user 01/01: slow during a build = acceptable). `[nui] calcul des tampons` target ≤ 11 ms. Dashboard met it on Deck 01/01 (median 9.4 ms). Left: inside games (Kinect Adventures 29-31 ms, ~10 skeletons/s). Next Deck log, build ≥ `59b25b67`: ≥ 2 min in KA, no build → GPU wait ≈ total confirms the cause, then design choice (`kinect_skeleton.md` « NUI cadence »).
+   Guide hand cursor blinking (Deck 01/01): ✗ reproduced → open the Guide by gesture, read `[hud] curseur main … retiré` (`kinect_ui.md`). Gesture icon and cursor ring: fixed at bench, Deck to verify.
 2. Tuner (user, Deck 27/12): Tracking calibration → picture turns white (CAUSE 18 fix in that build); mic calibration loops at step 3. `[kinect] image couleur` of the logged sessions: mean ≤ 66/255, saturation ≤ 0.5 % → ? white made after the sensor. Manual camera asks 32× 133.3 ms, reads back 7.88× 33.3 ms. → `kinect.md`, `kinect_ui.md`, `kinect_skeleton.md` CAUSE 18.
 3. Kinect Sign in, hand raised → handles/cursor, profile pick, `EnrollForSignIn`; OOBE wave → `kinect_ui.md`.
 4. Voice: 13604 has no French (4 locales only, `kinect_voice.md` « Speech locale »): French console → ✗ speech. Deck test: English + US/Canada/UK.
