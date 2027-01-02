@@ -230,6 +230,8 @@ class Peripherique(unittest.TestCase):
         at = {name: off for off, name, *_ in fields}
         self.assertEqual((at["RB_SURFACE_INFO"], at["RB_DEPTH_INFO"], at["tile_predicate"]), (10368, 10376, 13084))
         self.assertEqual((at["render_target_surface"], at["depth_stencil_surface"]), (0x3210, 0x3220))
+        self.assertEqual(at["PA_CL_POINT_CULL_RAD"], 10860)
+        self.assertNotIn("PA_CL_UCP_0_X", at)               # après 10864, champs du CPU
         self.assertEqual(at["RB_COPY_DEST_BASE"], 10780)    # la table de registres retrouve le décalage mesuré par d3d_match
         ends = [off + d.SIZES[t] * n for off, _, t, n, _ in fields]
         self.assertTrue(all(end <= f[0] for end, f in zip(ends, fields[1:])))
@@ -239,7 +241,11 @@ class Peripherique(unittest.TestCase):
         self.assertEqual([p[2] for p in d.prototype("DrawIndexedVertices", False)[1]], ["r3", "r4", "r5", "r6"])
         self.assertEqual(len(d.prototype("DrawIndexedVertices")[1]), 5)
 
-    def test_acces_par_r3(self):
+    def ecrits(self, words):
+        """{(décalage, indexé)} des écritures au périphérique d'une fonction."""
+        return {(off, indexed) for store, off, _, indexed, _, _ in xd_device().analyse(words, 0x82000000)[0] if store}
+
+    def test_copies_et_appels(self):
         d = xd_device()
         words = [0x7C7F1B78,     # mr r31, r3
                  0x90832888,     # stw r4, 0x2888(r3)
@@ -248,7 +254,62 @@ class Peripherique(unittest.TestCase):
                  0x90A30010,     # stw r5, 0x10(r3)  -> plus le périphérique
                  0x90AB0000,     # stw r5, 0(r11)    -> perdu
                  0x80DF2880]     # lwz r6, 0x2880(r31)
-        self.assertEqual(d.accesses(words, 0x82000000), [(True, 0x2888, 4, True), (False, 0x2880, 4, False)])
+        found, calls = d.analyse(words, 0x82000000)
+        self.assertEqual(found, {(True, 0x2888, 4, False, 3, True), (False, 0x2880, 4, False, 3, False)})
+        self.assertEqual(calls, {0x82000010: {3: {(0, False)}}})
+
+    def test_branches_et_boucle(self):
+        self.assertEqual(self.ecrits([0x2F040000,     # cmpwi cr6, r4, 0
+                                      0x419A000C,     # beq cr6, +12
+                                      0x39632880,     # addi r11, r3, 0x2880
+                                      0x48000008,     # b +8
+                                      0x39632888,     # addi r11, r3, 0x2888
+                                      0x90AB0000,     # stw r5, 0(r11) : les deux chemins
+                                      0x4E800020]), {(0x2880, False), (0x2888, False)})
+        loop = self.ecrits([0x39632880,               # addi r11, r3, 0x2880
+                            0x90AB0000,               # stw r5, 0(r11)
+                            0x396B0004,               # addi r11, r11, 4
+                            0x4200FFF8,               # bdnz -8
+                            0x4E800020])
+        self.assertLessEqual({(0x2880, False), (0x2884, False), (0x2880, True)}, loop)
+        self.assertLess(len(loop), 12)                # le pointeur qui avance est borné
+
+    def test_pile_index_et_table_de_saut(self):
+        self.assertEqual(self.ecrits([0x9421FFA0,     # stwu r1, -0x60(r1)
+                                      0x90610050,     # stw r3, 0x50(r1)
+                                      0x48000101,     # bl : r3 perdu
+                                      0x81610050,     # lwz r11, 0x50(r1)
+                                      0x90AB2880,     # stw r5, 0x2880(r11)
+                                      0x4E800020]), {(0x2880, False)})
+        self.assertEqual(self.ecrits([0x7D633214,     # add r11, r3, r6
+                                      0x90AB2880, 0x4E800020]), {(0x2880, True)})
+        self.assertEqual(self.ecrits([0x39632880,     # addi r11, r3, 0x2880
+                                      0x7D8903A6,     # mtctr r12
+                                      0x4E800420,     # bctr
+                                      0x90AB0000,     # stw r5, 0(r11) : atteint par la table seulement
+                                      0x4E800020]), {(0x2880, False)})
+
+    def test_pointeur_passe_a_la_fonction_appelee(self):
+        d = xd_device()
+        code = {0x82000000: [0x38832880, 0x38600000, 0x480000F9, 0x4E800020],    # r4 = r3 + 0x2880 ; bl 0x82000100
+                0x82000100: [0x90A40000, 0x4E800020]}                            # stw r5, 0(r4)
+        def scan(block):
+            return d.scan(lambda a, b: code[a], sorted(code), lambda a: a + 16, set(), self.LAYOUT, block)
+        callee = scan(None)[0x82000100]
+        self.assertEqual((callee["ecrit"], callee["recu"]), ({"RB_SURFACE_INFO"}, {4: {0x2880}}))
+        self.assertEqual(d.device_registers(callee), [])    # r4 reçoit une adresse dans le périphérique, pas lui
+        self.assertEqual(scan(lambda a: a < 0x82000100)[0x82000100]["ecrit"], set())
+
+    def test_bloc_en_morceaux_et_roles_etablis(self):
+        d = xd_device()
+        block = d.d3d_block({"Swap": 0x82000000, "Resolve": 0x82600000})
+        self.assertEqual([block(a) for a in (0x82008000, 0x825F8000, 0x82300000)], [True, True, False])
+        layout, roles = d.hud_profile()
+        self.assertEqual((layout["register_groups"][0], roles["Resolve"]), (10368 + 1088, 0x819CA3E0))
+        found = {"Resolve": {"confidence": 0.9}, "Swap": {"confidence": 0.5}}
+        keep = charge("xd_ghidra_roles", os.path.join(TOOLS, "ghidra", "xd_ghidra.py")).keep_roles
+        self.assertEqual(list(keep(found, roles, 0)), ["Swap"])
+        self.assertEqual(list(keep(found, roles, 0.85)), [])
 
     def test_fonctions_edram_et_bloc_d3d(self):
         d = xd_device()

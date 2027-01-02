@@ -1,7 +1,7 @@
 // Applique au programme courant les entrées produites par tools/ghidra/xd_ghidra.py (fonctions, imports, étiquettes,
 // commentaires). Arguments : <entrees.tsv>. Lignes : genre, adresse (hex), nom, taille, commentaire, séparés par des
 // tabulations ; genre field = champ de la structure D3DDevice (décalage, nom, type:nombre, commentaire), proto = prototype
-// (adresse, type de retour, paramètres nom:type:registre), dev = fonction dont le premier argument est le périphérique.
+// (adresse, type de retour, paramètres nom:type:registre), dev = fonction qui reçoit le périphérique (adresse, registre).
 // Les instructions vectorielles du Xenon inconnues de Ghidra, sont remplacées par des nop (commentaire à leur adresse).
 // Genre fn = début de fonction (corps calculé par Ghidra en suivant le flot), inl = idem marquée « inline »
 // (aides de sauvegarde des registres), imp = thunk d'import (corps de <taille> octets), lbl = étiquette de donnée.
@@ -174,7 +174,7 @@ public class XdApplySymbols extends GhidraScript {
 		return currentProgram.getDataTypeManager().addDataType(s, DataTypeConflictHandler.REPLACE_HANDLER);
 	}
 
-	/** Types du périphérique : structure, prototypes des rôles, premier argument des autres fonctions qui l'utilisent. */
+	/** Types du périphérique : structure, prototypes des rôles, argument qui le porte dans les autres fonctions qui l'utilisent. */
 	private void applyDevice(List<String[]> rows) throws Exception {
 		if (rows.stream().noneMatch(r -> r[0].equals("field"))) {
 			return;
@@ -222,11 +222,13 @@ public class XdApplySymbols extends GhidraScript {
 						}
 						HighFunctionDBUtil.commitParamsToDatabase(high, true, HighFunctionDBUtil.ReturnCommitOption.COMMIT,
 							SourceType.ANALYSIS);
-						Parameter first = f.getParameterCount() > 0 ? f.getParameter(0) : null;
-						if (first != null && "r3".equals(first.getRegister() == null ? "" : first.getRegister().getBaseRegister().getName())) {
-							first.setDataType(type("D3DDevice*", device), SourceType.USER_DEFINED);
-							first.setName("dev", SourceType.USER_DEFINED);
-							devices++;
+						for (Parameter p : f.getParameters()) {
+							if (p.getRegister() != null && r[2].equals(p.getRegister().getBaseRegister().getName())) {
+								p.setDataType(type("D3DDevice*", device), SourceType.USER_DEFINED);
+								p.setName("dev", SourceType.USER_DEFINED);
+								devices++;
+								break;
+							}
 						}
 					}
 				}

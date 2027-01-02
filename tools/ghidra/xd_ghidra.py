@@ -16,7 +16,8 @@ Un jeu (TitleID, mot du nom ou initiales, comme pour `tools/xd desasm`) va dans 
 programme <TitleID>.img) : débuts de fonctions du code généré (feuilles comprises) et de .pdata, aides de registres, imports,
 rôles D3D/CRT reconnus par d3d_match (analysis.json de la construction ; sous le seuil de confiance : commentaire seul) et
 symbols/jeux/<TitleID>.tsv. La structure D3DDevice (registres Xenos nommés, disposition du jeu) et les prototypes des rôles D3D
-sont posés : `dev->RB_SURFACE_INFO` au lieu de `param_1 + 0x2880` (tools/ghidra/xd_device.py).
+sont posés : `dev->RB_SURFACE_INFO` au lieu de `param_1 + 0x2880` (tools/ghidra/xd_device.py). De même pour les exécutables du
+Dashboard qui lient D3D : dash, avatar, biometric (analyse d3d_match faite à la volée) et xam (profil natif du Guide).
 
 Les instructions vectorielles du Xenon que Ghidra ne connaît pas (VMX128, lvlx…) sont remplacées par des nop dans le
 programme (rien n'est exécuté) : la fonction se décompile jusqu'au bout, le calcul vectoriel manque, et le .c le dit en tête.
@@ -26,7 +27,7 @@ Sous-commandes :
   import    <module>                    (re)crée le programme <module>.img du projet et applique les entrées
   apply     <module>                    réapplique les entrées (après modification du fichier de symboles)
   decompile <module> <cible>... [-o D]  C décompilé, un fichier par fonction (cible : 0x819BE610, sub_819BE610 ou un nom)
-  edram     <jeu> [--sans-c] [-o D]     fonctions qui écrivent les registres EDRAM (index.md, appelants) et leur C
+  edram     <jeu|module> [--sans-c] [-o D]  fonctions qui écrivent les registres EDRAM (index.md, appelants) et leur C
 Modules : xam, dash, avatar, biometric, les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator) et NUI (dashnui,
 nuihub, nuifirstuse), ou un jeu. Les XEX sont lus dans --data (avant la sous-commande ; dossier de données de l'AppImage, par défaut
 ~/.local/share/xenondash/2.0.13604.0). Dossier de travail : XD_GHIDRA_WORK, sinon work/ghidra/2.0.13604.0 ; le
@@ -53,6 +54,7 @@ PROJECT = "xd13604"
 GAME_PROJECT = "xdjeux"
 GAME = None     # cible (tools/cibles.py) du jeu demandé : projet et dossier de travail à part
 LANG = "PowerPC:BE:64:A2ALT-32addr"
+D3D_MODULES = ("dash", "avatar", "biometric", "xam")    # ceux qui lient la bibliothèque D3D (xam : la sienne, pour le Guide)
 MODULES = {"xam": "xam.xex", "dash": "dash.xex", "avatar": "SystemExtPartition/20352400/AvatarEditor.xex",  # éditeur d'avatar (même D3D que dash.xex)
            "biometric": "SystemExtPartition/20352400/BiometricSetup.xex"}  # Kinect ID (D3D de dash.xex, NUI lié dans le titre)
 # Modules XUI recompilés (chargés à la demande à 0x90100000) : XEX dans flash/, code généré dans generated/dash/<module>.
@@ -113,7 +115,7 @@ def find_game(name):
 
 def role_entries(cache, known, minimum):
     """{adresse: (nom, commentaire)} des rôles d'un jeu : analysis.json (confiance sous `minimum` : nom vide, commentaire seul),
-    puis `known` = {rôle: adresse} validés (references.toml) que l'analyse n'a pas."""
+    puis `known` = {rôle: adresse} validés (references.toml, profil natif) que l'analyse n'a pas."""
     try:
         with open(os.path.join(cache, "analysis.json"), encoding="utf-8") as f:
             roles = json.load(f).get("roles", {})
@@ -121,7 +123,7 @@ def role_entries(cache, known, minimum):
         roles = {}
     found = [(role, int(v["addr"], 16), v.get("confidence", 0) >= minimum,
               f"score {v.get('score', 0):.2f} ({v.get('family', '?')})") for role, v in roles.items()]
-    found += [(role, addr, True, "references.toml") for role, addr in known.items() if role not in roles]
+    found += [(role, addr, True, "établi à la main") for role, addr in known.items() if role not in roles]
     out = {}
     for role, addr, sure, why in sorted(found, key=lambda r: r[2]):
         note = f"d3d_match : {'' if sure else 'candidat '}{role}, {why}"
@@ -151,6 +153,42 @@ def game_analysis(cache):
         return {}
 
 
+def keep_roles(found, established, floor):
+    """Rôles de d3d_match gardés pour un module : ceux de confiance `floor` au moins qu'aucune adresse établie ne remplace."""
+    return {role: v for role, v in found.items() if role not in established and v["confidence"] >= floor}
+
+
+def module_analysis(module, xex, img, established):
+    """(dossier d'analyse, analyse d3d_match) d'un exécutable du Dashboard, refaite si l'image, d3d_match, une signature ou le
+    profil du Guide est plus récent. Un rôle `established` l'emporte sur ce que l'analyse a trouvé ; pour XAM, dont d3d_match
+    lit mal la D3D 2099, les candidats sous le seuil sont jetés et la disposition vient du profil natif."""
+    import d3d_match
+    cache = os.path.join(work_dir(), "d3d", module)
+    os.makedirs(cache, exist_ok=True)
+    path = os.path.join(cache, "analysis.json")
+    sources = [img, __file__, d3d_match.__file__, xd_device.HUD_PROFILE] + [os.path.join(d3d_match.SIGDIR, f) for f in os.listdir(d3d_match.SIGDIR)]
+    if not (os.path.exists(path) and os.path.getmtime(path) >= max(map(os.path.getmtime, sources))):
+        report = d3d_match.analyze(d3d_match.Image(img, xex=xex), d3d_match.load_signatures(d3d_match.SIGDIR, []))
+        report.pop("_raw")
+        report["roles"] = keep_roles(report["roles"], established, d3d_match.MIN_CONFIDENCE if module == "xam" else 0)
+        if module == "xam":
+            report.update(layout=xd_device.hud_profile()[0], offsets={})
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(report, f)
+    return cache, game_analysis(cache)
+
+
+def module_roles(module):
+    """{rôle: adresse} établis à la main pour un exécutable du Dashboard : references.toml, profil natif du Guide pour XAM."""
+    if module == "xam":
+        return xd_device.hud_profile()[1]
+    import tomllib
+    with open(os.path.join(ROOT, "tools/d3d_signatures/references.toml"), "rb") as f:
+        families = tomllib.load(f)
+    return {role: addr for fam in families.values() if fam.get("cible") == f"{module}@{VERSION.split('.')[2]}"
+            for role, addr in fam.get("roles", {}).items()}
+
+
 def device_rows(analysis, scanned, roles, base_arg):
     """Lignes d'entrées du périphérique : champs de D3DDevice, prototypes des rôles, fonctions dont r3 est le périphérique.
     `roles` = {nom de rôle: adresse} établis ; `scanned` = xd_device.scan."""
@@ -168,9 +206,10 @@ def device_rows(analysis, scanned, roles, base_arg):
             ret, params = proto
             rows.append(f"proto\t{addr:08X}\t{ret}\t{','.join(':'.join(p) for p in params)}\t")
             typed.add(addr)
-    devices = {roles[r] for r in xd_device.DEVICE_ONLY_ROLES if r in roles}
-    devices |= set(xd_device.split_by_d3d(xd_device.edram_users(scanned), roles)[0])
-    rows += [f"dev\t{a:08X}\t-\t\t" for a in sorted(devices - typed)]
+    devices = {(roles[r], 3) for r in xd_device.DEVICE_ONLY_ROLES if r in roles}
+    for a in xd_device.split_by_d3d(xd_device.edram_users(scanned), roles)[0]:
+        devices |= {(a, r) for r in xd_device.device_registers(scanned[a])}
+    rows += [f"dev\t{a:08X}\tr{r}\t\t" for a, r in sorted(devices) if a not in typed]
     return rows
 
 
@@ -423,14 +462,23 @@ def build_entries(module, data):
         for a, n, kind in xam_exports(xex, img, base):
             put(a, "fn" if kind == "kFunction" else "lbl", n, prio=P_EXPORT)
             nexp += 1
-    if GAME:
+    analysis, roles = None, {}
+    if GAME or module in D3D_MODULES:
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
         import d3d_match
-        for a, (name, comment) in role_entries(GAME.cache, GAME.roles(), d3d_match.MIN_CONFIDENCE).items():
+        if GAME:
+            cache, analysis, established = GAME.cache, game_analysis(GAME.cache), GAME.roles()
+        else:
+            established = module_roles(module)
+            cache, analysis = module_analysis(module, xex, img, established)
+        for a, (name, comment) in role_entries(cache, established, d3d_match.MIN_CONFIDENCE).items():
             if not any(lo <= a < hi for lo, hi in code):
                 continue
             put(a, "fn", "sub_%08X" % a)
             if name:
-                put(a, "fn", name, prio=P_EXPORT)
+                if E[a]["prio"] < P_EXPORT or GAME:    # un export de XAM garde son nom
+                    put(a, "fn", name, prio=P_EXPORT)
+                roles[name] = a    # gardé même si symbols/ renomme la fonction
                 nexp += 1
             E[a]["comment"] = comment
     syms = load_symbols(symbols_path(module))
@@ -455,15 +503,13 @@ def build_entries(module, data):
             for a in addrs[1:]:
                 E[a]["name"] = f"{name}_{a:08X}"
     extra, game = [], None
-    if GAME:
-        analysis = game_analysis(GAME.cache)
+    if analysis is not None:
         with open(img, "rb") as f:
             words_at = xd_device.image_words(f.read(), base)
         starts = sorted(a for a, e in E.items() if e["kind"] in ("fn", "inl", "imp"))
         helpers_at = {a for a, e in E.items() if e["kind"] == "inl"}
         scanned = xd_device.scan(words_at, starts, lambda a: next(hi for lo, hi in code if lo <= a < hi), helpers_at,
-                                 analysis.get("layout", {}))
-        roles = {e["name"]: a for a, e in E.items() if e["name"] in xd_device.PROTOTYPES or e["name"] in xd_device.DEVICE_ONLY_ROLES}
+                                 analysis.get("layout", {}), xd_device.d3d_block(roles))
         extra = device_rows(analysis, scanned, roles, analysis.get("draw_indexed_base_arg", True))
         game = {"scanned": scanned, "roles": roles, "names": {a: e["name"] for a, e in E.items() if not e["name"].startswith("sub_")}}
     out = os.path.join(work_dir(), module + ".entries.tsv")
@@ -476,7 +522,7 @@ def build_entries(module, data):
     kinds = {k: sum(1 for e in E.values() if e["kind"] == k) for k in ("fn", "inl", "imp", "lbl")}
     print(f"{module} : base 0x{base:08X}, {kinds['fn']} fonctions, {kinds['inl']} aides inline, {kinds['imp']} thunks d'import, "
           f"{kinds['lbl']} étiquettes, "
-          f"{nexp} {'rôles nommés' if GAME else 'exports'}, {len(syms)} symboles versionnés -> {out}")
+          f"{nexp} {'rôles nommés' if GAME else 'exports et rôles'}, {len(syms)} symboles versionnés -> {out}")
     return img, info, out, game
 
 
@@ -500,15 +546,15 @@ def headless(args, log_name):
 
 def edram(a):
     """Index des fonctions qui écrivent les registres EDRAM d'un jeu, puis leur C (le programme doit être importé)."""
-    if not GAME:
-        sys.exit("edram : un jeu construit est attendu")
+    if not (GAME or a.module in D3D_MODULES):
+        sys.exit(f"edram : un jeu construit, ou {' '.join(D3D_MODULES)}")
     _, _, _, game = build_entries(a.module, a.data)
     users, outside = xd_device.split_by_d3d(xd_device.edram_users(game["scanned"]), game["roles"])
     out = os.path.abspath(a.out or os.path.join(work_dir(), "edram", a.module))
     os.makedirs(out, exist_ok=True)
     index = os.path.join(out, "index.md")
     with open(index, "w", encoding="utf-8") as f:
-        f.write(xd_device.edram_report(GAME.nom, game["scanned"], game["names"], users, outside))
+        f.write(xd_device.edram_report(GAME.nom if GAME else a.module, game["scanned"], game["names"], users, outside))
     print(f"{len(users)} fonctions écrivent des registres EDRAM -> {index}")
     if users and not a.sans_c:
         headless(["-process", a.module + ".img", "-noanalysis", "-readOnly", "-postScript", "XdDecompile.java", out]
@@ -527,7 +573,7 @@ def main():
     p.add_argument("targets", nargs="+")
     p.add_argument("-o", "--out", default=None)
     p = sp.add_parser("edram")
-    p.add_argument("module", help="jeu")
+    p.add_argument("module", help="jeu, ou " + " ".join(D3D_MODULES))
     p.add_argument("--sans-c", action="store_true", help="index seul, sans Ghidra")
     p.add_argument("-o", "--out", default=None)
     a = ap.parse_args()
