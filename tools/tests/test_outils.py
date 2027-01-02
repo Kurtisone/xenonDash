@@ -243,7 +243,8 @@ class Peripherique(unittest.TestCase):
 
     def ecrits(self, words):
         """{(décalage, indexé)} des écritures au périphérique d'une fonction."""
-        return {(off, indexed) for store, off, _, indexed, _, _ in xd_device().analyse(words, 0x82000000)[0] if store}
+        return {(off, indexed) for store, off, _, indexed, origin, _ in xd_device().analyse(words, 0x82000000)[0]
+                if store and not isinstance(origin, tuple)}
 
     def test_copies_et_appels(self):
         d = xd_device()
@@ -255,8 +256,10 @@ class Peripherique(unittest.TestCase):
                  0x90AB0000,     # stw r5, 0(r11)    -> perdu
                  0x80DF2880]     # lwz r6, 0x2880(r31)
         found, calls = d.analyse(words, 0x82000000)
-        self.assertEqual(found, {(True, 0x2888, 4, False, 3, True), (False, 0x2880, 4, False, 3, False)})
-        self.assertEqual(calls, {0x82000010: {3: {(0, False)}}})
+        self.assertEqual({f for f in found if not isinstance(f[4], tuple)},
+                         {(True, 0x2888, 4, False, 3, True), (False, 0x2880, 4, False, 3, False)})
+        self.assertEqual({r: {v[:3] for v in got if v[0] == "d"} for r, got in calls[0x82000010].items()},
+                         {3: {("d", 0, False)}, 4: set(), 5: set(), 6: set(), 7: set(), 8: set(), 9: set(), 10: set()})
 
     def test_branches_et_boucle(self):
         self.assertEqual(self.ecrits([0x2F040000,     # cmpwi cr6, r4, 0
@@ -311,18 +314,103 @@ class Peripherique(unittest.TestCase):
         self.assertEqual(list(keep(found, roles, 0)), ["Swap"])
         self.assertEqual(list(keep(found, roles, 0.85)), [])
 
-    def test_fonctions_edram_et_bloc_d3d(self):
+    def parcours(self, code, **kw):
+        return xd_device().scan(lambda a, b: code[a], sorted(code), lambda a: a + 0x100, set(), self.LAYOUT, **kw)
+
+    def test_globale_et_champ(self):
+        # 0x82000000 est un rôle : il range r3 dans la globale 0x83000000 ; 0x82000100 la relit.
+        code = {0x82000000: [0x3D608300, 0x906B0000, 0x4E800020],
+                0x82000100: [0x3D608300, 0x808B0000, 0x90A42880, 0x4E800020],    # stw r5, 0x2880(r4 = *globale)
+                0x82000200: [0x81630010, 0x90AB2884, 0x4E800020]}                # stw r5, 0x2884(*(r3 + 0x10))
+        scanned = self.parcours(code, devices={0x82000000}, block=lambda a: a < 0x82000100)
+        self.assertEqual(scanned[0x82000100]["ecrit"], {"RB_SURFACE_INFO"})
+        self.assertEqual(scanned[0x82000100]["origines"], {("g", 0x83000000)})
+        self.assertEqual(scanned[0x82000200]["ecrit"], set())    # le champ d'un autre objet : possible seulement
+        self.assertEqual(scanned[0x82000200]["possible"], {"RB_COLOR_INFO": {("f", ("r", 3), 0x10)}})
+        # sans rôle qui l'établisse, la globale reste un pointeur quelconque, mais l'écriture est listée
+        alone = self.parcours(code, block=lambda a: False)
+        self.assertEqual(alone[0x82000100]["possible"], {"RB_SURFACE_INFO": {("g", 0x83000000)}})
+
+    def test_champ_pris_pour_peripherique_par_un_role(self):
+        code = {0x82000000: [0x80630010, 0x48000101, 0x81630000, 0x4E800020],    # r3 = *(r3+0x10) ; bl rôle
+                0x82000100: [0x4E800020]}
+        code[0x82000000] = [0x83E30010, 0x90BF2880, 0x7FE3FB78, 0x480000F5, 0x4E800020]    # r31 ; stw ; mr r3, r31 ; bl
+        scanned = self.parcours(code, devices={0x82000100}, block=lambda a: a >= 0x82000100)
+        self.assertEqual(scanned[0x82000000]["ecrit"], {"RB_SURFACE_INFO"})
+
+    def test_peripherique_renvoye(self):
+        # 0x82000000 (rôle) renvoie le périphérique : l'appelant écrit dans son retour.
+        code = {0x82000000: [0x7C641B78, 0x7C832378, 0x4E800020],                # mr r4, r3 ; mr r3, r4 ; blr
+                0x82000100: [0x4BFFFF01, 0x90A32880, 0x4E800020]}
+        scanned = self.parcours(code, devices={0x82000000}, block=lambda a: a < 0x82000100)
+        self.assertEqual(scanned[0x82000100]["ecrit"], {"RB_SURFACE_INFO"})
+        self.assertEqual(scanned[0x82000100]["origines"], {("c", 0x82000000)})
+
+    def test_appel_indirect(self):
+        # lis r11 ; addi r11 ; mtctr r11 ; bctrl vers 0x82000100, puis bctrl de cible inconnue
+        code = {0x82000000: [0x3D608200, 0x396B0100, 0x7D6903A6, 0x4E800421, 0x4E800020],
+                0x82000100: [0x90A32888, 0x4E800020],
+                0x82000200: [0x7D8903A6, 0x4E800421, 0x4E800020]}
+        scanned = self.parcours(code)
+        self.assertIn(0x82000100, scanned[0x82000000]["appels"])
+        self.assertFalse(scanned[0x82000000]["indirects"])
+        self.assertEqual(scanned[0x82000200]["indirects"], {0x82000204})
+
+    def test_table_de_decalages(self):
+        table = {0x83000000: 0x2888, 0x83000004: 0x2880, 0x83000008: 0x82000000}
+        constant = lambda at, size: table.get(at) if size == 4 else None
+        # lis r11, 0x8300 ; lwzx r10, r11, r6 ; stwx r5, r3, r10
+        code = {0x82000000: [0x3D608300, 0x7D4B302E, 0x7CA3512E, 0x4E800020]}
+        scanned = self.parcours(code, constant=constant)
+        self.assertEqual(scanned[0x82000000]["ecrit"], {"RB_SURFACE_INFO", "RB_DEPTH_INFO"})
+        # table illisible : décalage inconnu, dit comme tel
+        code = {0x82000000: [0x81460000, 0x7CA3512E, 0x4E800020]}    # lwz r10, 0(r6) ; stwx r5, r3, r10
+        self.assertTrue(self.parcours(code)[0x82000000]["decalage_inconnu"])
+
+    def test_code_non_atteint_et_chemin_inconnu(self):
+        code = {0x82000000: [0x4E800020, 0x90AB2880, 0x4E800020],    # après blr : rien ne mène au stw
+                # beq +8 : r11 = 0x83000000 d'un seul côté, inconnu de l'autre
+                0x82000100: [0x41820008, 0x3D608300, 0x90AB2880, 0x4E800020]}
+        scanned = self.parcours(code)
+        for a in code:
+            self.assertIn("RB_SURFACE_INFO", scanned[a]["possible"], hex(a))
+
+    def test_constante_gardee_a_cote_de_l_inconnu(self):
+        # r11 = 0 d'un côté, argument + 1 de l'autre : (r11 + 0xA21) * 4 garde 0x2884 (SetRenderTarget du Dashboard).
+        words = [0x2F040000,     # cmpwi cr6, r4, 0
+                 0x39600000,     # li r11, 0
+                 0x419A0008,     # beq +8
+                 0x39640001,     # addi r11, r4, 1
+                 0x394B0A21,     # addi r10, r11, 0xA21
+                 0x554A103A,     # slwi r10, r10, 2
+                 0x7CAA192E,     # stwx r5, r10, r3
+                 0x4E800020]
+        self.assertIn((0x2884, False), self.ecrits(words))
+
+    def test_pointeur_perdu_reste_une_ecriture_possible(self):
+        # Pointeur aligné par masque, puis inconnu + constante : la base n'est plus suivie, l'écriture reste signalée.
+        masque = [0x556B0036,     # clrrwi r11, r11, 4
+                  0x90AB2884,     # stw r5, 0x2884(r11)
+                  0x4E800020]
+        somme = [0x39402884,     # li r10, 0x2884
+                 0x7D4B5214,     # add r10, r11, r10
+                 0x90AA0000,     # stw r5, 0(r10)
+                 0x4E800020]
+        for words in (masque, somme):
+            with self.subTest(words=words):
+                found = xd_device().analyse(words, 0x82000000)[0]
+                self.assertIn((0x2884, ("?", None)), {(off, origin) for store, off, _, _, origin, _ in found if store})
+
+    def test_fonctions_edram_et_rapport(self):
         d = xd_device()
         code = {0x82000000: [0x90832888, 0x4E800020], 0x82000100: [0x4BFFFF01, 0x4E800020],    # bl 0x82000000
                 0x82100000: [0x90832888, 0x4E800020]}
-        scanned = d.scan(lambda a, b: code[a], sorted(code), lambda a: a + 8, set(), self.LAYOUT)
+        scanned = self.parcours(code, block=d.d3d_block({"Swap": 0x82000100}))
         users = d.edram_users(scanned)
-        self.assertEqual(sorted(users), [0x82000000, 0x82100000])
-        inside, outside = d.split_by_d3d(users, {"Swap": 0x82000100})
-        self.assertEqual((list(inside), list(outside)), ([0x82000000], [0x82100000]))
-        report = d.edram_report("jeu", scanned, {}, inside, outside)
+        self.assertEqual((sorted(users), sorted(d.edram_maybe(scanned))), ([0x82000000], [0x82100000]))
+        report = d.edram_report("jeu", scanned, {}, users)
         self.assertIn("| sub_82000000 | `82000000` | RB_DEPTH_INFO | - | sub_82000100 |", report)
-        self.assertIn("`82100000`", report)
+        self.assertIn("| sub_82100000 | `82100000` | RB_DEPTH_INFO | r3 à l'entrée |", report)
 
 
 class Ghidra(unittest.TestCase):

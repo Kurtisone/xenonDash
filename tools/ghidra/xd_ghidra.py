@@ -27,7 +27,7 @@ Sous-commandes :
   import    <module>                    (re)crée le programme <module>.img du projet et applique les entrées
   apply     <module>                    réapplique les entrées (après modification du fichier de symboles)
   decompile <module> <cible>... [-o D]  C décompilé, un fichier par fonction (cible : 0x819BE610, sub_819BE610 ou un nom)
-  edram     <jeu|module> [--sans-c] [-o D]  fonctions qui écrivent les registres EDRAM (index.md, appelants) et leur C
+  edram     <jeu|module> [--sans-c] [-o D]  fonctions qui écrivent (ou peut-être) les registres EDRAM (index.md, appelants) et leur C
 Modules : xam, dash, avatar, biometric, les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator) et NUI (dashnui,
 nuihub, nuifirstuse), ou un jeu. Les XEX sont lus dans --data (avant la sous-commande ; dossier de données de l'AppImage, par défaut
 ~/.local/share/xenondash/2.0.13604.0). Dossier de travail : XD_GHIDRA_WORK, sinon work/ghidra/2.0.13604.0 ; le
@@ -207,7 +207,7 @@ def device_rows(analysis, scanned, roles, base_arg):
             rows.append(f"proto\t{addr:08X}\t{ret}\t{','.join(':'.join(p) for p in params)}\t")
             typed.add(addr)
     devices = {(roles[r], 3) for r in xd_device.DEVICE_ONLY_ROLES if r in roles}
-    for a in xd_device.split_by_d3d(xd_device.edram_users(scanned), roles)[0]:
+    for a in xd_device.edram_users(scanned):
         devices |= {(a, r) for r in xd_device.device_registers(scanned[a])}
     rows += [f"dev\t{a:08X}\tr{r}\t\t" for a, r in sorted(devices) if a not in typed]
     return rows
@@ -505,11 +505,13 @@ def build_entries(module, data):
     extra, game = [], None
     if analysis is not None:
         with open(img, "rb") as f:
-            words_at = xd_device.image_words(f.read(), base)
+            data = f.read()
+        words_at = xd_device.image_words(data, base)
         starts = sorted(a for a, e in E.items() if e["kind"] in ("fn", "inl", "imp"))
         helpers_at = {a for a, e in E.items() if e["kind"] == "inl"}
         scanned = xd_device.scan(words_at, starts, lambda a: next(hi for lo, hi in code if lo <= a < hi), helpers_at,
-                                 analysis.get("layout", {}), xd_device.d3d_block(roles))
+                                 analysis.get("layout", {}), xd_device.d3d_block(roles), xd_device.device_functions(roles),
+                                 xd_device.read_only(data, base, info["sections"]))
         extra = device_rows(analysis, scanned, roles, analysis.get("draw_indexed_base_arg", True))
         game = {"scanned": scanned, "roles": roles, "names": {a: e["name"] for a, e in E.items() if not e["name"].startswith("sub_")}}
     out = os.path.join(work_dir(), module + ".entries.tsv")
@@ -545,20 +547,21 @@ def headless(args, log_name):
 
 
 def edram(a):
-    """Index des fonctions qui écrivent les registres EDRAM d'un jeu, puis leur C (le programme doit être importé)."""
+    """Index des fonctions qui écrivent, ou peut-être, les registres EDRAM, puis leur C (le programme doit être importé)."""
     if not (GAME or a.module in D3D_MODULES):
         sys.exit(f"edram : un jeu construit, ou {' '.join(D3D_MODULES)}")
     _, _, _, game = build_entries(a.module, a.data)
-    users, outside = xd_device.split_by_d3d(xd_device.edram_users(game["scanned"]), game["roles"])
+    users, maybe = xd_device.edram_users(game["scanned"]), xd_device.edram_maybe(game["scanned"])
     out = os.path.abspath(a.out or os.path.join(work_dir(), "edram", a.module))
     os.makedirs(out, exist_ok=True)
     index = os.path.join(out, "index.md")
     with open(index, "w", encoding="utf-8") as f:
-        f.write(xd_device.edram_report(GAME.nom if GAME else a.module, game["scanned"], game["names"], users, outside))
-    print(f"{len(users)} fonctions écrivent des registres EDRAM -> {index}")
-    if users and not a.sans_c:
+        f.write(xd_device.edram_report(GAME.nom if GAME else a.module, game["scanned"], game["names"], users))
+    print(f"{len(users)} fonctions écrivent des registres EDRAM, {len(maybe)} peut-être -> {index}")
+    todo = sorted(set(users) | set(maybe))
+    if todo and not a.sans_c:
         headless(["-process", a.module + ".img", "-noanalysis", "-readOnly", "-postScript", "XdDecompile.java", out]
-                 + [f"{x:08X}" for x in sorted(users)], f"edram_{a.module}.log")
+                 + [f"{x:08X}" for x in todo], f"edram_{a.module}.log")
 
 
 def main():
