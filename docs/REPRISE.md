@@ -40,11 +40,11 @@ To verify on Deck (bench ✓). KA launch after an AppImage reopen, no Deck reboo
 
 ## Open: Dashboard on PC
 
-Screen tour 01/01 (bench, pad, ~160 screens, 0 STOP). Console behaviour `?` for all three: check before changing.
+Screen tour 01-02/01 (bench, pad + Kinect replay rec6, 0 STOP; Kinect Settings / Tuner pages open). Console behaviour `?` for all three: check before changing.
 - System Settings > Computers: A does nothing, no page, no log line.
 - Music Library > Hard Drive > Songs and Genres, empty library: empty « Now Playing » (Albums: « No albums found »).
 - Kinect mode: pad d-pad / A do nothing on the Kinect Hub tiles.
-- ✗ toured: Xbox LIVE channels, Network test, Clock, Initial Setup, LIVE Vision, Media Center past intro, Kinect-mode Sign In / Kinect ID / Settings / Tuner pages.
+- ✗ toured: Xbox LIVE channel contents, Network test (bench: no cable), Media Center past intro, Kinect Sign In / Kinect ID (Hub tiles, item above).
 
 ## Deck validation checklist (✓ date = last verified on Deck; ✗ = never)
 
