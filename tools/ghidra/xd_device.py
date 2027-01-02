@@ -429,14 +429,16 @@ def analyse(words, base, calls_kept=(), entry=None, proven=frozenset(), constant
     taille)` rend le contenu d'une donnée en lecture seule, ou None. `facts` (dict) reçoit "origines" (provenances globales et
     retours lus), "rendu" (r3 aux retours), "terminaux" (cibles des appels terminaux), "ranges" {(adresses, valeur)} des mots
     rangés, "indirects" {adresse d'un appel indirect qui emporte le périphérique}, "passes" {(décalage, provenance) d'adresses
-    non établies passées à un appel}.
+    non établies passées à un appel}, "constantes" {(adresse de l'instruction, décalage, valeur)} des mots constants rangés à un
+    décalage connu du périphérique, "appels_sur" {(adresse de l'appel, cible)} qui reçoivent son début en r3, "arguments" {(adresse de l'appel,
+    cible, registre, valeur "k" ou "d" non indexée)}.
     Les branches et les boucles sont suivies ; un `bctr` (table de saut) mène à tout code qu'aucun branchement n'atteint, et le
     code que rien n'atteint est analysé sans rien supposer. Un appel perd r0 et r3 à r12, sauf vers `calls_kept` (aides de
     sauvegarde des registres du prologue) ; r3 devient le retour de l'appelée.
     """
     found, calls, n = set(), {}, len(words)
     facts = {} if facts is None else facts
-    for key in ("origines", "rendu", "terminaux", "ranges", "indirects", "passes"):
+    for key in ("origines", "rendu", "terminaux", "ranges", "indirects", "passes", "constantes", "appels_sur", "arguments"):
         facts.setdefault(key, set())
     if not n:
         return found, calls
@@ -450,6 +452,7 @@ def analyse(words, base, calls_kept=(), entry=None, proven=frozenset(), constant
                     leaders.add(t)
     leaders = sorted(x for x in leaders if x < n)
     ends = dict(zip(leaders, leaders[1:] + [n]))
+    pc = base    # adresse de l'instruction en cours
 
     def pointer(origin):
         if origin is not None and origin[0] in ("g", "c"):
@@ -487,13 +490,19 @@ def analyse(words, base, calls_kept=(), entry=None, proven=frozenset(), constant
         for v in source:
             if v[0] == "d":
                 facts["ranges"].add((ea, v))
+            elif v[0] == "k" and not v[2]:
+                facts["constantes"].update((pc, at[1], v[1] & 0xFFFFFFFF) for at in ea if at[0] == "d" and not at[2])
 
     def call(target, st):
         args = calls.setdefault(target, {})
+        if any(v[:3] == ("d", 0, False) for v in st.get(3, _NONE)):
+            facts["appels_sur"].add((pc, target))
         for r in range(3, 11):
             for v in st.get(r, _NONE):
                 if v[0] in ("d", "u"):
                     args.setdefault(r, set()).add(v)
+                if v[0] in ("d", "k") and not v[2]:
+                    facts["arguments"].add((pc, target, r, v))
 
     def carried(at, st):
         """Appel dont la cible n'est pas connue : le périphérique et les adresses qu'il emporte."""
@@ -534,12 +543,13 @@ def analyse(words, base, calls_kept=(), entry=None, proven=frozenset(), constant
             push(block)
 
     def run():
+        nonlocal pc
         while todo:
             block = heapq.heappop(todo)
             queued.discard(block)
             st = dict(states[block])
             for i in range(block, ends[block]):
-                w = words[i]
+                w, pc = words[i], base + 4 * i
                 if not _is_branch(w):
                     _step(st, w, access, load_word, stored)
                     continue
@@ -635,7 +645,7 @@ def scan(words_at, starts, end, helpers, layout, block=None, devices=frozenset()
     de fonction qui le reçoivent, ou qu'un appel à un de ces rôles prend pour périphérique.
     """
     regs = register_offsets(layout)
-    first, last = min(regs), max(regs)
+    first, last = min(regs, default=0), max(regs, default=-1)    # analyse sans `layout` : aucun registre à chercher
     edram = {off: name for off, (_, name, _) in regs.items() if name in EDRAM_REGISTERS}
     unknown_below = layout.get("fetch_constants", 1152)    # un index dont la partie constante ne dit pas ce qu'il vise
     known = frozenset(starts)

@@ -11,6 +11,8 @@ sont pas décodées : voir plus bas). L'auto-analyse de Ghidra n'est pas lancée
   3. imports (thunks et variables, sortie de xexinfo), nommés sans le préfixe __imp__ ;
   4. exports de XAM (table d'exports du XEX, noms d'après les ordinaux du runtime : runtime/src/kernel/xam/export_table.inc) ;
   5. le fichier de symboles versionné symbols/<version>/<module>.tsv (noms et commentaires de notre analyse).
+Aux sub_XXXXXXXX restants, les classes XUI donnent leurs noms (xd_classes.py : Classe_MsgProc, Classe_OnMsg_N...) et
+leurs structures ; les chaînes, pointeurs et références de l'image sont posés (xd_image.py).
 
 Un jeu (TitleID, mot du nom ou initiales, comme pour `tools/xd desasm`) va dans un projet à part (work/ghidra/jeux/xdjeux.gpr,
 programme <TitleID>.img) : débuts de fonctions du code généré (feuilles comprises) et de .pdata, aides de registres, imports,
@@ -27,6 +29,8 @@ Sous-commandes :
   import    <module>                    (re)crée le programme <module>.img du projet et applique les entrées
   apply     <module>                    réapplique les entrées (après modification du fichier de symboles)
   decompile <module> <cible>... [-o D]  C décompilé, un fichier par fonction (cible : 0x819BE610, sub_819BE610 ou un nom)
+  classes   <jeu|module> [-o D]         classes C++ enregistrées auprès de XUI (index.md : hiérarchie, taille, vtable,
+                                        messages, propriétés et décalage des membres ; sans Ghidra)
   edram     <jeu|module> [--sans-c] [-o D]  fonctions qui écrivent (ou peut-être) les registres EDRAM (index.md, appelants) et leur C
 Modules : xam, dash, avatar, biometric, les modules XUI (signin, gamerprofile, createprofile, Guide_AvatarMiniCreator) et NUI (dashnui,
 nuihub, nuifirstuse), ou un jeu. Les XEX sont lus dans --data (avant la sous-commande ; dossier de données de l'AppImage, par défaut
@@ -44,7 +48,9 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import xd_classes  # noqa: E402
 import xd_device  # noqa: E402
+import xd_image  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -247,7 +253,8 @@ def parse_xexinfo(text):
         if p[0] == "BASE":
             info["base"], info["size"] = int(p[1], 16), int(p[3], 16)
         elif p[0] == "SECT":
-            info["sections"].append((p[1], int(p[2], 16), int(p[3], 16), int(p[4].split("=")[1])))
+            # xexinfo ne borne pas un nom de 8 caractères : il arrive suivi d'un octet voisin (« BINKDATA= »)
+            info["sections"].append((p[1][:8], int(p[2], 16), int(p[3], 16), int(p[4].split("=")[1])))
         elif p[0] == "SYM":
             info["syms"].append((int(p[1], 16), p[2]))
     if "base" not in info:
@@ -481,6 +488,26 @@ def build_entries(module, data):
                 roles[name] = a    # gardé même si symbols/ renomme la fonction
                 nexp += 1
             E[a]["comment"] = comment
+    with open(img, "rb") as f:
+        data = f.read()
+    # Références, chaînes et classes C++ enregistrées auprès de XUI : rien de propre à un module (xd_image, xd_classes).
+    view = xd_image.Image(data, base, info["sections"], [a for a, e in E.items() if e["kind"] in ("fn", "inl", "imp")],
+                          [a for a, e in E.items() if e["kind"] == "inl"])
+    refs = xd_image.code_references(view)
+    classes = xd_classes.recover(view, refs)
+    functions, labels = xd_classes.names(classes)
+    nclass = 0
+    for a, (name, comment) in functions.items():
+        cur = E.get(a)
+        if cur is None:
+            continue
+        if name and cur["prio"] == P_REX:    # ne remplace qu'un sub_XXXXXXXX
+            cur.update(name=name)
+            nclass += 1
+        cur["comment"] = cur["comment"] or comment
+    for a, name in labels.items():
+        if a not in E:
+            E[a] = {"kind": "lbl", "name": name, "size": 0, "comment": "", "prio": P_REX}
     syms = load_symbols(symbols_path(module))
     for a, (name, comment) in syms.items():
         cur = E.get(a)
@@ -504,8 +531,6 @@ def build_entries(module, data):
                 E[a]["name"] = f"{name}_{a:08X}"
     extra, game = [], None
     if analysis is not None:
-        with open(img, "rb") as f:
-            data = f.read()
         words_at = xd_device.image_words(data, base)
         starts = sorted(a for a, e in E.items() if e["kind"] in ("fn", "inl", "imp"))
         helpers_at = {a for a, e in E.items() if e["kind"] == "inl"}
@@ -521,11 +546,15 @@ def build_entries(module, data):
             e = E[a]
             f.write(f"{e['kind']}\t{a:08X}\t{e['name']}\t{e['size'] or ''}\t{e['comment']}\n")
         f.writelines(row + "\n" for row in extra)
+        f.writelines(row + "\n" for row in xd_classes.type_rows(classes, functions))
+        f.writelines(row + "\n" for row in xd_image.reference_rows(view, refs, xd_image.data_pointers(view),
+                                                                 xd_image.string_arguments(view)))
     kinds = {k: sum(1 for e in E.values() if e["kind"] == k) for k in ("fn", "inl", "imp", "lbl")}
     print(f"{module} : base 0x{base:08X}, {kinds['fn']} fonctions, {kinds['inl']} aides inline, {kinds['imp']} thunks d'import, "
           f"{kinds['lbl']} étiquettes, "
-          f"{nexp} {'rôles nommés' if GAME else 'exports et rôles'}, {len(syms)} symboles versionnés -> {out}")
-    return img, info, out, game
+          f"{nexp} {'rôles nommés' if GAME else 'exports et rôles'}, {len(classes)} classes XUI ({nclass} fonctions nommées), "
+          f"{len(syms)} symboles versionnés -> {out}")
+    return img, info, out, game, classes
 
 
 def headless(args, log_name):
@@ -550,7 +579,7 @@ def edram(a):
     """Index des fonctions qui écrivent, ou peut-être, les registres EDRAM, puis leur C (le programme doit être importé)."""
     if not (GAME or a.module in D3D_MODULES):
         sys.exit(f"edram : un jeu construit, ou {' '.join(D3D_MODULES)}")
-    _, _, _, game = build_entries(a.module, a.data)
+    _, _, _, game, _ = build_entries(a.module, a.data)
     users, maybe = xd_device.edram_users(game["scanned"]), xd_device.edram_maybe(game["scanned"])
     out = os.path.abspath(a.out or os.path.join(work_dir(), "edram", a.module))
     os.makedirs(out, exist_ok=True)
@@ -575,6 +604,9 @@ def main():
     p.add_argument("module", help="module du Dashboard, ou jeu")
     p.add_argument("targets", nargs="+")
     p.add_argument("-o", "--out", default=None)
+    p = sp.add_parser("classes")
+    p.add_argument("module", help="module du Dashboard, ou jeu")
+    p.add_argument("-o", "--out", default=None)
     p = sp.add_parser("edram")
     p.add_argument("module", help="jeu, ou " + " ".join(D3D_MODULES))
     p.add_argument("--sans-c", action="store_true", help="index seul, sans Ghidra")
@@ -593,7 +625,16 @@ def main():
     if a.cmd == "edram":
         edram(a)
         return
-    img, info, ent, _ = build_entries(a.module, a.data)
+    if a.cmd == "classes":
+        found = build_entries(a.module, a.data)[4]
+        out = os.path.abspath(a.out or os.path.join(work_dir(), "classes", a.module))
+        os.makedirs(out, exist_ok=True)
+        index = os.path.join(out, "index.md")
+        with open(index, "w", encoding="utf-8") as f:
+            f.write(xd_classes.report(GAME.nom if GAME else a.module, found))
+        print(f"{len(found)} classes XUI -> {index}")
+        return
+    img, info, ent, _, _ = build_entries(a.module, a.data)
     if a.cmd == "import":
         headless(["-import", img, "-overwrite", "-loader", "BinaryLoader", "-loader-baseAddr", f"0x{info['base']:08X}",
                   "-loader-blockName", a.module, "-processor", LANG, "-cspec", "default", "-noanalysis",

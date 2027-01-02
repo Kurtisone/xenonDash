@@ -2,6 +2,11 @@
 // commentaires). Arguments : <entrees.tsv>. Lignes : genre, adresse (hex), nom, taille, commentaire, séparés par des
 // tabulations ; genre field = champ de la structure D3DDevice (décalage, nom, type:nombre, commentaire), proto = prototype
 // (adresse, type de retour, paramètres nom:type:registre), dev = fonction qui reçoit le périphérique (adresse, registre).
+// Image : sect = section (adresse, nom, taille, droits), str = chaîne citée (w UTF-16, c octets ; taille), ptr = pointeur
+// rangé dans les données, ref = référence d'une instruction vers une donnée, arg = paramètre qui reçoit des chaînes
+// (fonction, numéro du registre, w ou c, nombre d'arguments habituel).
+// Classes C++ (xd_classes.py) : class = structure (vtable, nom, taille), member = membre (décalage, classe, nom), slot =
+// méthode virtuelle (rang, classe, fonction), this = fonction dont r3 est l'objet (adresse, classe).
 // Les instructions vectorielles du Xenon inconnues de Ghidra, sont remplacées par des nop (commentaire à leur adresse).
 // Genre fn = début de fonction (corps calculé par Ghidra en suivant le flot), inl = idem marquée « inline »
 // (aides de sauvegarde des registres), imp = thunk d'import (corps de <taille> octets), lbl = étiquette de donnée.
@@ -12,6 +17,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 
 import ghidra.app.cmd.disassemble.DisassembleCommand;
@@ -24,12 +32,24 @@ import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSpace;
 import ghidra.program.model.data.ArrayDataType;
 import ghidra.program.model.data.CategoryPath;
+import ghidra.program.model.data.CharDataType;
+import ghidra.program.model.data.UnsignedLongLongDataType;
+import ghidra.program.model.data.WideChar16DataType;
+import ghidra.program.model.listing.Function.FunctionUpdateType;
+import ghidra.program.model.listing.ParameterImpl;
+import ghidra.program.model.listing.Variable;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeConflictHandler;
 import ghidra.program.model.data.DoubleDataType;
 import ghidra.program.model.data.FloatDataType;
 import ghidra.program.model.data.PointerDataType;
 import ghidra.program.model.data.StructureDataType;
+import ghidra.program.model.data.TerminatedStringDataType;
+import ghidra.program.model.data.TerminatedUnicodeDataType;
+import ghidra.program.model.listing.CodeUnit;
+import ghidra.program.model.mem.Memory;
+import ghidra.program.model.mem.MemoryBlock;
+import ghidra.program.model.symbol.RefType;
 import ghidra.program.model.data.UnsignedIntegerDataType;
 import ghidra.program.model.data.VoidDataType;
 import ghidra.program.model.lang.Register;
@@ -125,6 +145,233 @@ public class XdApplySymbols extends GhidraScript {
 			new DisassembleCommand(again, null, true).applyTo(currentProgram, monitor);
 		}
 		println("instructions vectorielles remplacées par des nop : " + total + " ; autres refus du désassemblage : " + unknown);
+	}
+
+	/** Un bloc par section, avec ses droits : les valeurs de .rdata, en lecture seule, apparaissent dans le C. */
+	private void applySections(List<String[]> rows) throws Exception {
+		Memory memory = currentProgram.getMemory();
+		for (String[] r : rows) {
+			if (!r[0].equals("sect")) {
+				continue;
+			}
+			Address a = currentProgram.getAddressFactory().getDefaultAddressSpace().getAddress(Long.parseLong(r[1], 16));
+			MemoryBlock block = memory.getBlock(a);
+			if (block == null) {
+				continue;
+			}
+			if (!block.getStart().equals(a)) {
+				memory.split(block, a);
+				block = memory.getBlock(a);
+			}
+			try {
+				block.setName(r[2]);
+			}
+			catch (Exception e) {
+				printerr("section " + r[2] + " : " + e.getMessage());
+			}
+			block.setRead(true);
+			block.setWrite(r[4].equals("rw"));
+			block.setExecute(r[4].equals("rx"));
+		}
+	}
+
+	/** Chaînes citées, pointeurs des données et références du code : ce que l'auto-analyse aurait posé. */
+	private void applyData(List<String[]> rows) throws Exception {
+		AddressSpace sp = currentProgram.getAddressFactory().getDefaultAddressSpace();
+		DataType pointer = new PointerDataType(null, 4, currentProgram.getDataTypeManager());
+		int strings = 0, pointers = 0, refs = 0, skipped = 0;
+		for (String[] r : rows) {
+			boolean str = r[0].equals("str");
+			if (!str && !r[0].equals("ptr") && !r[0].equals("ref")) {
+				continue;
+			}
+			monitor.checkCancelled();
+			Address a = sp.getAddress(Long.parseLong(r[1], 16));
+			if (r[0].equals("ref")) {
+				currentProgram.getReferenceManager().addMemoryReference(a, sp.getAddress(Long.parseLong(r[2], 16)),
+					RefType.DATA, SourceType.IMPORTED, CodeUnit.MNEMONIC);
+				refs++;
+				continue;
+			}
+			try {
+				createData(a, !str ? pointer : r[2].equals("w") ? TerminatedUnicodeDataType.dataType
+						: TerminatedStringDataType.dataType);
+				if (str) {
+					strings++;
+				}
+				else {
+					pointers++;
+				}
+			}
+			catch (Exception e) {
+				skipped++; // déjà posée, ou recouvre une autre donnée
+			}
+		}
+		println(String.format("image : %d chaînes, %d pointeurs, %d références, %d déjà couvertes", strings, pointers,
+			refs, skipped));
+	}
+
+	/** Structures des classes : la vtable (un champ par méthode, au nom de la fonction) et les membres nommés. */
+	private void applyClasses(List<String[]> rows) throws Exception {
+		Map<String, StructureDataType> classes = new LinkedHashMap<>();
+		Map<String, StructureDataType> tables = new LinkedHashMap<>();
+		AddressSpace sp = currentProgram.getAddressFactory().getDefaultAddressSpace();
+		var types = currentProgram.getDataTypeManager();
+		CategoryPath path = new CategoryPath("/XenonDash/classes");
+		for (String[] r : rows) {
+			if (r[0].equals("class")) {
+				classes.put(r[2], new StructureDataType(path, r[2], Integer.parseInt(r[3])));
+			}
+			else if (r[0].equals("slot")) {
+				StructureDataType t = tables.computeIfAbsent(r[2], n -> new StructureDataType(path, n + "_vtbl_t", 0));
+				Function f = currentProgram.getListing().getFunctionAt(sp.getAddress(Long.parseLong(r[3], 16)));
+				String name = f == null ? "m" + r[1] : f.getName();
+				for (var c : t.getDefinedComponents()) {
+					if (name.equals(c.getFieldName())) {
+						name = name + "_" + r[1];
+						break;
+					}
+				}
+				t.add(new PointerDataType(null, 4, types), 4, name, "");
+			}
+		}
+		if (classes.isEmpty()) {
+			return;
+		}
+		Map<String, DataType> pointers = new LinkedHashMap<>();
+		for (var e : classes.entrySet()) {
+			StructureDataType s = e.getValue();
+			StructureDataType t = tables.get(e.getKey());
+			if (t != null && s.getLength() >= 4) {
+				DataType table = types.addDataType(t, DataTypeConflictHandler.REPLACE_HANDLER);
+				s.replaceAtOffset(0, new PointerDataType(table, 4, types), 4, "vtbl", "");
+			}
+		}
+		for (String[] r : rows) {
+			if (r[0].equals("member")) {
+				StructureDataType s = classes.get(r[2]);
+				int offset = Integer.parseInt(r[1], 16);
+				if (s != null && offset + 4 <= s.getLength()) {
+					s.replaceAtOffset(offset, UnsignedIntegerDataType.dataType, 4, r[3], r.length > 4 ? r[4] : "");
+				}
+			}
+		}
+		for (var e : classes.entrySet()) {
+			DataType s = types.addDataType(e.getValue(), DataTypeConflictHandler.REPLACE_HANDLER);
+			pointers.put(e.getKey(), new PointerDataType(s, 4, types));
+		}
+		Map<Long, DataType> objects = new LinkedHashMap<>();
+		for (String[] r : rows) {
+			if (r[0].equals("this") && pointers.containsKey(r[2])) {
+				objects.put(Long.parseLong(r[1], 16), pointers.get(r[2]));
+			}
+		}
+		println("classes : " + classes.size() + " structures, " + typeArguments(objects, "r3", "self") +
+			" fonctions typées");
+	}
+
+	/** Paramètres qui reçoivent des chaînes : typés pointeurs, le décompilateur écrit alors le texte à l'appel. */
+	private void applyArguments(List<String[]> rows) throws Exception {
+		AddressSpace sp = currentProgram.getAddressFactory().getDefaultAddressSpace();
+		var types = currentProgram.getDataTypeManager();
+		DataType wide = new PointerDataType(new WideChar16DataType(types), 4, types);
+		DataType narrow = new PointerDataType(CharDataType.dataType, 4, types);
+		Map<Long, Map<Integer, DataType>> found = new LinkedHashMap<>();
+		Map<Long, Boolean> stubs = new LinkedHashMap<>();
+		Map<Long, Integer> counts = new LinkedHashMap<>();
+		for (String[] r : rows) {
+			if (r[0].equals("arg")) {
+				long at = Long.parseLong(r[1], 16);
+				found.computeIfAbsent(at, k -> new LinkedHashMap<>())
+					.put(Integer.parseInt(r[2]), r[3].equals("w") ? wide : narrow);
+				counts.put(at, Integer.parseInt(r[4]));
+			}
+			else if (r[0].equals("imp")) {
+				stubs.put(Long.parseLong(r[1], 16), true);
+			}
+		}
+		// Un thunk d'import n'a pas de corps d'où tirer ses paramètres : autant que les sites d'appel en remplissent ; la
+		// famille printf est variadique.
+		int imports = 0;
+		Map<Integer, Map<Long, DataType>> others = new LinkedHashMap<>();
+		for (var e : found.entrySet()) {
+			monitor.checkCancelled();
+			Function f = currentProgram.getListing().getFunctionAt(sp.getAddress(e.getKey()));
+			if (f == null) {
+				continue;
+			}
+			if (!stubs.containsKey(e.getKey())) {
+				for (var a : e.getValue().entrySet()) {
+					others.computeIfAbsent(a.getKey(), k -> new LinkedHashMap<>()).put(e.getKey(), a.getValue());
+				}
+				continue;
+			}
+			List<Variable> params = new ArrayList<>();
+			boolean variadic = f.getName().contains("printf");
+			int last = Collections.max(e.getValue().keySet());
+			if (!variadic) {
+				last = Math.max(last, 2 + counts.get(e.getKey()));
+			}
+			for (int reg = 3; reg <= last; reg++) {
+				DataType t = e.getValue().getOrDefault(reg, UnsignedLongLongDataType.dataType);
+				params.add(new ParameterImpl("a" + (reg - 2), t, currentProgram));
+			}
+			f.replaceParameters(params, FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS, true, SourceType.IMPORTED);
+			f.setVarArgs(variadic);
+			imports++;
+		}
+		int typed = 0;
+		for (var e : others.entrySet()) {
+			for (var a : e.getValue().entrySet()) {
+				typed += typeArguments(Map.of(a.getKey(), a.getValue()), "r" + e.getKey(), "str" + e.getKey());
+			}
+		}
+		println("chaînes en argument : " + imports + " imports, " + typed + " paramètres de fonctions");
+	}
+
+	/** Donne à l'argument porté par `register` de chaque fonction le type et le nom voulus ; rend le nombre typé. */
+	private int typeArguments(Map<Long, DataType> functions, String register, String name) throws Exception {
+		AddressSpace sp = currentProgram.getAddressFactory().getDefaultAddressSpace();
+		DecompInterface di = new DecompInterface();
+		int typed = 0, failed = 0;
+		if (!di.openProgram(currentProgram)) {
+			printerr("décompilateur indisponible : " + di.getLastMessage());
+			return 0;
+		}
+		try {
+			for (var e : functions.entrySet()) {
+				monitor.checkCancelled();
+				Function f = currentProgram.getListing().getFunctionAt(sp.getAddress(e.getKey()));
+				if (f == null) {
+					continue;
+				}
+				try {
+					HighFunction high = di.decompileFunction(f, 60, monitor).getHighFunction();
+					if (high == null) {
+						continue;
+					}
+					HighFunctionDBUtil.commitParamsToDatabase(high, true, HighFunctionDBUtil.ReturnCommitOption.COMMIT,
+						SourceType.ANALYSIS);
+					for (Parameter p : f.getParameters()) {
+						if (p.getRegister() != null && register.equals(p.getRegister().getBaseRegister().getName())) {
+							p.setDataType(e.getValue(), SourceType.USER_DEFINED);
+							p.setName(name, SourceType.USER_DEFINED);
+							typed++;
+							break;
+						}
+					}
+				}
+				catch (Exception x) {
+					if (++failed <= 10) {
+						printerr(f.getName() + " : " + x);
+					}
+				}
+			}
+		}
+		finally {
+			di.dispose();
+		}
+		return typed;
 	}
 
 	private DataType type(String name, DataType device) {
@@ -266,6 +513,8 @@ public class XdApplySymbols extends GhidraScript {
 		Listing listing = currentProgram.getListing();
 		SymbolTable st = currentProgram.getSymbolTable();
 
+		applySections(rows);
+
 		// 1) Désassemblage depuis tous les débuts de code connus (en une commande : bien plus rapide qu'adresse par adresse).
 		AddressSet starts = new AddressSet();
 		for (String[] r : rows) {
@@ -309,6 +558,9 @@ public class XdApplySymbols extends GhidraScript {
 			String kind = r[0];
 			String name = r[2];
 			String comment = r.length > 4 ? r[4] : "";
+			if (!isCode(kind) && !kind.equals("lbl")) {
+				continue; // les autres genres ont leur passe
+			}
 			try {
 				if (isCode(kind)) {
 					Function f = listing.getFunctionAt(a);
@@ -371,7 +623,10 @@ public class XdApplySymbols extends GhidraScript {
 			ins.setFlowOverride(FlowOverride.CALL_RETURN);
 			tail++;
 		}
+		applyData(rows);
+		applyArguments(rows);
 		applyDevice(rows);
+		applyClasses(rows);
 		println(String.format("fonctions %d, imports %d, étiquettes %d, commentaires %d, renommées %d, " +
 			"thunks rendus ordinaires %d, appels terminaux %d, échecs %d",
 			nf, ni, nl, nc, renamed, unthunked, tail, failed));
